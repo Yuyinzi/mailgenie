@@ -102,7 +102,10 @@ def extract_subject(headers):
 
 # ============ AUTHENTICATION ============
 
-SCOPES = ["https://www.googleapis.com/auth/gmail.modify"]
+SCOPES = [
+    "https://www.googleapis.com/auth/gmail.modify",
+    "https://www.googleapis.com/auth/gmail.settings.basic",
+]
 
 
 def authenticate(credentials_path, token_path):
@@ -339,12 +342,21 @@ def create_gmail_filter(service, rule, label_id):
 
 def run_filter_setup(service, rules):
     """Create Gmail filters for all rules."""
+    created = 0
+    failed = 0
     for rule in rules:
         label_name = rule["label"]
-        label_id = get_or_create_label(service, label_name)
-        create_gmail_filter(service, rule, label_id)
-        print(f"Created filter for: {label_name}")
+        try:
+            label_id = get_or_create_label(service, label_name)
+            create_gmail_filter(service, rule, label_id)
+            print(f"  Created filter for: {label_name}")
+            created += 1
+        except Exception as e:
+            print(f"  Failed to create filter for {label_name}: {e}")
+            failed += 1
         time.sleep(0.5)  # Rate limiting
+
+    print(f"\nFilter setup complete: {created} created, {failed} failed")
 
 
 # ============ EMAIL ANALYSIS ============
@@ -659,6 +671,11 @@ def main():
         help="Max emails to analyze (default: 1000)",
     )
     parser.add_argument(
+        "--rules-file",
+        default=None,
+        help="Load rules from JSON file instead of using hardcoded RULES (e.g., generated_rules.json)",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Preview without making changes",
@@ -685,6 +702,14 @@ def main():
 
     service = authenticate(args.credentials, args.token)
 
+    # Load rules: from file if provided, else use hardcoded RULES
+    if args.rules_file:
+        with open(args.rules_file, "r") as f:
+            rules = json.load(f)
+        print(f"Loaded {len(rules)} rules from {args.rules_file}")
+    else:
+        rules = RULES
+
     if args.analyze:
         rules = analyze_emails(service, args.sample)
         print("\nApply these rules? (y/n): ", end="")
@@ -698,11 +723,11 @@ def main():
 
     if args.cleanup:
         run_bulk_cleanup(
-            service, RULES, args.state, dry_run=args.dry_run
+            service, rules, args.state, dry_run=args.dry_run
         )
 
     if args.setup_filters:
-        run_filter_setup(service, RULES)
+        run_filter_setup(service, rules)
 
 
 if __name__ == "__main__":

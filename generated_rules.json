@@ -1,0 +1,119 @@
+[
+  {
+    "label": "Finance",
+    "domains": [
+      "interactivebrokers.com",
+      "interactivebrokers.com.hk",
+      "mail.financialmodelingprep.com",
+      "messaging.hsbc.com.hk",
+      "notification.hsbc.com.hk",
+      "osc.empf.org.hk",
+      "seekingalpha.com"
+    ],
+    "subject_keywords": [
+      "banking",
+      "dividend",
+      "financial",
+      "investing",
+      "ipo",
+      "market",
+      "payment",
+      "retirement",
+      "stock",
+      "transfer"
+    ],
+    "match_mode": "any"
+  },
+  {
+    "label": "Jobs",
+    "domains": [
+      "ctgoodjobscs.hk",
+      "ctgoodjobsnews.hk",
+      "glassdoor.com",
+      "jm.indeed.com",
+      "nicollcurtin.com"
+    ],
+    "subject_keywords": [
+      "apply",
+      "career",
+      "cv",
+      "hiring",
+      "job",
+      "jobs",
+      "recruitment",
+      "software engineer"
+    ],
+    "match_mode": "any"
+  },
+  {
+    "label": "Social",
+    "domains": [
+      "linkedin.com",
+      "mail.instagram.com",
+      "priority.instagram.com"
+    ],
+    "subject_keywords": [
+      "congratulate",
+      "connection",
+      "feed",
+      "follow",
+      "moment",
+      "post",
+      "shared"
+    ],
+    "match_mode": "any"
+  },
+  {
+    "label": "Learning",
+    "domains": [
+      "deeplearning.ai",
+      "educative.io",
+      "elastic.co",
+      "itr.mail.codecademy.com",
+      "openrouter.ai"
+    ],
+    "subject_keywords": [
+      "ai",
+      "bootcamp",
+      "course",
+      "learn",
+      "machine learning",
+      "model",
+      "transformers",
+      "tutorial",
+      "workshop"
+    ],
+    "match_mode": "any"
+  },
+  {
+    "label": "Security",
+    "domains": [
+      "accounts.google.com",
+      "email.interactivebrokers.com",
+      "sc.mail.deepseek.com"
+    ],
+    "subject_keywords": [
+      "alert",
+      "code",
+      "login",
+      "reminder",
+      "security",
+      "verification"
+    ],
+    "match_mode": "any"
+  },
+  {
+    "label": "Government",
+    "domains": [
+      "immigration.gov.tw"
+    ],
+    "subject_keywords": [
+      "immigration",
+      "online system",
+      "payment",
+      "verification",
+      "\u5883\u5916\u4eba\u58eb"
+    ],
+    "match_mode": "any"
+  }
+]
