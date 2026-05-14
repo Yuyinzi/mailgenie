@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch, mock_open
 
 import pytest
 
-from organize_gmail import match_message
+from organize_gmail import match_message, extract_sender_domain, extract_subject
 
 
 class TestMatchMessage:
@@ -118,3 +118,49 @@ class TestMatchMessage:
             assert "domains" in rule
             assert "subject_keywords" in rule
             assert "match_mode" in rule
+
+
+class TestExtractSenderDomain:
+    """Tests for extracting sender domain from email headers."""
+
+    def test_simple_email(self):
+        headers = [{"name": "From", "value": "sender@amazon.com"}]
+        assert extract_sender_domain(headers) == "amazon.com"
+
+    def test_name_with_email(self):
+        headers = [{"name": "From", "value": "Amazon <orders@amazon.com>"}]
+        assert extract_sender_domain(headers) == "amazon.com"
+
+    def test_no_from_header(self):
+        headers = [{"name": "Subject", "value": "Hello"}]
+        assert extract_sender_domain(headers) == ""
+
+    def test_empty_headers(self):
+        assert extract_sender_domain([]) == ""
+
+    def test_lowercases_result(self):
+        headers = [{"name": "From", "value": "Sender@AMAZON.COM"}]
+        assert extract_sender_domain(headers) == "amazon.com"
+
+    def test_subdomain(self):
+        headers = [{"name": "From", "value": "sender@mail.amazon.com"}]
+        assert extract_sender_domain(headers) == "mail.amazon.com"
+
+
+class TestExtractSubject:
+    """Tests for extracting subject from email headers."""
+
+    def test_normal_subject(self):
+        headers = [{"name": "Subject", "value": "Your Order Confirmation"}]
+        assert extract_subject(headers) == "your order confirmation"
+
+    def test_no_subject_header(self):
+        headers = [{"name": "From", "value": "test@test.com"}]
+        assert extract_subject(headers) == ""
+
+    def test_empty_headers(self):
+        assert extract_subject([]) == ""
+
+    def test_lowercases_result(self):
+        headers = [{"name": "Subject", "value": "IMPORTANT NOTICE"}]
+        assert extract_subject(headers) == "important notice"

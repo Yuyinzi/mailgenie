@@ -56,3 +56,31 @@ def match_message(sender_domain, subject, rules):
                 return rule["label"]
 
     return None
+
+
+# ============ MESSAGE PARSING ============
+
+
+def extract_sender_domain(headers):
+    """Extract sender domain from email headers."""
+    for header in headers:
+        if header["name"] == "From":
+            from_value = header["value"]
+            if "@" in from_value:
+                # Handle "Name <email@domain.com>" format
+                if "<" in from_value and ">" in from_value:
+                    email = from_value[
+                        from_value.index("<") + 1 : from_value.index(">")
+                    ]
+                else:
+                    email = from_value
+                return email.split("@")[-1].lower()
+    return ""
+
+
+def extract_subject(headers):
+    """Extract subject from email headers."""
+    for header in headers:
+        if header["name"] == "Subject":
+            return header["value"].lower()
+    return ""
