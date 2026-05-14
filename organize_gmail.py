@@ -107,9 +107,21 @@ SCOPES = ["https://www.googleapis.com/auth/gmail.modify"]
 
 def authenticate(credentials_path, token_path):
     """Authenticate with Gmail API. Returns the Gmail service object."""
+    if not os.path.exists(credentials_path):
+        raise FileNotFoundError(
+            f"Gmail credentials not found: {credentials_path}\n"
+            "Follow the setup instructions in README.md to create credentials.json"
+        )
+
     creds = None
     if os.path.exists(token_path):
-        creds = Credentials.from_authorized_user_file(token_path, SCOPES)
+        try:
+            creds = Credentials.from_authorized_user_file(token_path, SCOPES)
+        except ValueError:
+            # token.json exists but is malformed (e.g., interrupted first run)
+            # Delete it and fall through to OAuth flow
+            os.remove(token_path)
+            creds = None
 
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:

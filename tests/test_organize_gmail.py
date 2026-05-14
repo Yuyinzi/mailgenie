@@ -203,7 +203,11 @@ class TestAuthenticate:
         self, mock_from_file, mock_exists, mock_build
     ):
         """When token.json exists and is valid, load it directly."""
-        mock_exists.return_value = True
+
+        def exists_side_effect(path):
+            return path in ("credentials.json", "token.json")
+
+        mock_exists.side_effect = exists_side_effect
         mock_creds = Mock()
         mock_creds.valid = True
         mock_from_file.return_value = mock_creds
@@ -211,7 +215,6 @@ class TestAuthenticate:
 
         result = authenticate("credentials.json", "token.json")
 
-        mock_exists.assert_called_once_with("token.json")
         mock_from_file.assert_called_once_with("token.json", SCOPES)
         mock_build.assert_called_once_with("gmail", "v1", credentials=mock_creds)
         assert result is not None
@@ -223,7 +226,11 @@ class TestAuthenticate:
         self, mock_from_file, mock_exists, mock_build
     ):
         """When token.json does not exist, run OAuth flow."""
-        mock_exists.return_value = False
+
+        def exists_side_effect(path):
+            return path == "credentials.json"
+
+        mock_exists.side_effect = exists_side_effect
 
         mock_flow = Mock()
         mock_creds = Mock()
@@ -238,6 +245,54 @@ class TestAuthenticate:
                 with patch("organize_gmail.os.chmod"):
                     result = authenticate("credentials.json", "token.json")
 
+        mock_flow.run_local_server.assert_called_once_with(port=0)
+        mock_build.assert_called_once_with("gmail", "v1", credentials=mock_creds)
+        assert result is not None
+
+    @patch("organize_gmail.build")
+    @patch("organize_gmail.os.path.exists")
+    @patch("organize_gmail.Credentials.from_authorized_user_file")
+    def test_credentials_not_found_raises_error(
+        self, mock_from_file, mock_exists, mock_build
+    ):
+        """When credentials.json does not exist, raise helpful error."""
+        mock_exists.return_value = False
+
+        with pytest.raises(FileNotFoundError) as exc_info:
+            authenticate("credentials.json", "token.json")
+
+        assert "credentials.json" in str(exc_info.value)
+        assert "README" in str(exc_info.value)
+
+    @patch("organize_gmail.build")
+    @patch("organize_gmail.os.path.exists")
+    @patch("organize_gmail.Credentials.from_authorized_user_file")
+    def test_malformed_token_falls_back_to_oauth(
+        self, mock_from_file, mock_exists, mock_build
+    ):
+        """When token.json is malformed, delete it and run OAuth flow."""
+
+        def exists_side_effect(path):
+            return path in ("credentials.json", "token.json")
+
+        mock_exists.side_effect = exists_side_effect
+        mock_from_file.side_effect = ValueError("malformed token")
+
+        mock_flow = Mock()
+        mock_creds = Mock()
+        mock_flow.run_local_server.return_value = mock_creds
+        mock_build.return_value = Mock()
+
+        with patch("organize_gmail.os.remove") as mock_remove:
+            with patch(
+                "organize_gmail.InstalledAppFlow.from_client_secrets_file",
+                return_value=mock_flow,
+            ):
+                with patch("builtins.open", mock_open()):
+                    with patch("organize_gmail.os.chmod"):
+                        result = authenticate("credentials.json", "token.json")
+
+        mock_remove.assert_called_once_with("token.json")
         mock_flow.run_local_server.assert_called_once_with(port=0)
         mock_build.assert_called_once_with("gmail", "v1", credentials=mock_creds)
         assert result is not None
