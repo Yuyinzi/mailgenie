@@ -134,6 +134,45 @@ class TestMatchMessage:
         result = match_message("any.com", "your invoice here", rules)
         assert result == "Receipts"
 
+    def test_keyword_does_not_match_as_substring(self):
+        """'code' should not match 'leetcode' (word boundary matching)."""
+        rules = [
+            {
+                "label": "Security",
+                "domains": [],
+                "subject_keywords": ["code"],
+                "match_mode": "any",
+            }
+        ]
+        result = match_message("leetcode.com", "Daily leetcode challenge", rules)
+        assert result is None
+
+    def test_keyword_matches_whole_word(self):
+        """'code' should match 'verification code' (whole word match)."""
+        rules = [
+            {
+                "label": "Security",
+                "domains": [],
+                "subject_keywords": ["code"],
+                "match_mode": "any",
+            }
+        ]
+        result = match_message("bank.com", "Your verification code is 1234", rules)
+        assert result == "Security"
+
+    def test_multi_word_keyword_matching(self):
+        """Multi-word keywords match as a phrase."""
+        rules = [
+            {
+                "label": "Jobs",
+                "domains": [],
+                "subject_keywords": ["job alert", "new job"],
+                "match_mode": "any",
+            }
+        ]
+        assert match_message("jobs.com", "New job alert for you", rules) == "Jobs"
+        assert match_message("jobs.com", "Alert: job postings", rules) is None
+
     def test_rules_constant_is_defined(self):
         """Verify RULES is a non-empty list."""
         from organize_gmail import RULES

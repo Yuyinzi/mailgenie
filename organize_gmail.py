@@ -3,6 +3,7 @@
 
 import json
 import os
+import re
 import time
 
 from dotenv import load_dotenv
@@ -50,6 +51,18 @@ DEFAULT_LABEL = "General"
 # ============ RULE MATCHING ============
 
 
+def _keyword_matches(keyword, subject):
+    """Check if a keyword matches in subject using word boundaries.
+
+    "code" matches "verification code" but NOT "leetcode".
+    Multi-word keywords are matched as a phrase with word boundaries.
+    """
+    if not keyword:
+        return False
+    pattern = r"\b" + re.escape(keyword) + r"\b"
+    return bool(re.search(pattern, subject))
+
+
 def match_message(sender_domain, subject, rules):
     """Match a message against rules. Returns the matching label name or None."""
     sender_domain = sender_domain.lower()
@@ -60,7 +73,7 @@ def match_message(sender_domain, subject, rules):
         keywords = [k.lower() for k in rule["subject_keywords"]]
 
         domain_match = sender_domain in domains
-        keyword_match = any(kw in subject for kw in keywords)
+        keyword_match = any(_keyword_matches(kw, subject) for kw in keywords)
 
         if rule["match_mode"] == "all":
             if domain_match and keyword_match:
@@ -445,6 +458,15 @@ def build_categorization_prompt(domains_chunk):
         "- A domain can only belong to ONE category",
         "- Include ALL domains in your output",
         "- Keep category names short and clear",
+        "",
+        "Important — keyword guidance:",
+        "- Prefer DOMAIN matching over keyword matching. Most categorization should be by domain.",
+        "- Only include keywords if they unambiguously identify the category.",
+        "- AVOID short common words like 'code', 'alert', 'update', 'order' — they cause false matches",
+        "  (e.g., 'code' would wrongly match emails from 'leetcode.com' or 'discount code').",
+        "- Prefer SPECIFIC multi-word phrases like 'verification code', 'order shipped',",
+        "  'payment receipt', 'newsletter digest'.",
+        "- If unsure, leave keywords empty — domain matching alone is usually enough.",
     ])
 
     return "\n".join(lines)
