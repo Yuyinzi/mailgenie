@@ -6,6 +6,8 @@ import pytest
 
 from organize_gmail import (
     SCOPES,
+    RULES,
+    DEFAULT_LABEL,
     match_message,
     extract_sender_domain,
     extract_subject,
@@ -15,6 +17,11 @@ from organize_gmail import (
     apply_label,
     load_processed_ids,
     save_processed_ids,
+    run_bulk_cleanup,
+    build_filter_query,
+    create_gmail_filter,
+    run_filter_setup,
+    main,
 )
 
 
@@ -472,3 +479,381 @@ class TestSaveProcessedIds:
         temp_path = tmp_path / "state.json.tmp"
         assert not temp_path.exists()
         assert state_path.exists()
+
+
+class TestRunBulkCleanup:
+    """Tests for bulk cleanup orchestration."""
+
+    def _build_mock_service(self, messages, msg_data=None):
+        """Helper to build a fully mocked Gmail service."""
+        if msg_data is None:
+            msg_data = {}
+
+        mock_service = Mock()
+
+        mock_label_list = Mock()
+        mock_label_list.execute.return_value = {
+            "labels": [
+                {"id": "Label_R", "name": "Receipts"},
+                {"id": "Label_G", "name": "General"},
+            ]
+        }
+        mock_label_create = Mock()
+        mock_label_create.execute.return_value = {"id": "Label_New"}
+        mock_labels = Mock()
+        mock_labels.list.return_value = mock_label_list
+        mock_labels.create.return_value = mock_label_create
+
+        mock_msg_list = Mock()
+        mock_msg_list.execute.return_value = {
+            "messages": messages,
+            "nextPageToken": None,
+        }
+        mock_msg_get = Mock()
+        mock_msg_get.execute.side_effect = [
+            {
+                "payload": {
+                    "headers": [
+                        {"name": "From", "value": f"sender@{md['domain']}"},
+                        {"name": "Subject", "value": md["subject"]},
+                    ]
+                }
+            }
+            for md in msg_data.values()
+        ]
+        mock_msg_modify = Mock()
+        mock_msg_modify.execute.return_value = {}
+        mock_messages = Mock()
+        mock_messages.list.return_value = mock_msg_list
+        mock_messages.get.return_value = mock_msg_get
+        mock_messages.modify.return_value = mock_msg_modify
+
+        mock_users = Mock()
+        mock_users.labels.return_value = mock_labels
+        mock_users.messages.return_value = mock_messages
+        mock_service.users.return_value = mock_users
+
+        return mock_service
+
+    def test_labels_existing_messages(self, tmp_path):
+        """End-to-end: fetches, matches, and labels messages."""
+        mock_service = self._build_mock_service(
+            messages=[{"id": "msg1"}, {"id": "msg2"}],
+            msg_data={
+                "msg1": {"domain": "amazon.com", "subject": "Your receipt"},
+                "msg2": {"domain": "unknown.com", "subject": "Hello"},
+            },
+        )
+        state_path = str(tmp_path / "state.json")
+
+        with patch("organize_gmail.time.sleep"):
+            count = run_bulk_cleanup(mock_service, RULES, state_path)
+
+        assert count == 2
+
+        modify_calls = mock_service.users().messages().modify.call_args_list
+        assert len(modify_calls) == 2
+        assert modify_calls[0][1]["body"] == {"addLabelIds": ["Label_R"]}
+        assert modify_calls[1][1]["body"] == {"addLabelIds": ["Label_G"]}
+
+    def test_dry_run_does_not_modify(self, tmp_path):
+        """Dry run fetches and matches but does not apply labels."""
+        mock_service = self._build_mock_service(
+            messages=[{"id": "msg1"}],
+            msg_data={"msg1": {"domain": "amazon.com", "subject": "receipt"}},
+        )
+        state_path = str(tmp_path / "state.json")
+
+        with patch("organize_gmail.time.sleep"):
+            count = run_bulk_cleanup(mock_service, RULES, state_path, dry_run=True)
+
+        assert count == 1
+        mock_service.users().messages().modify.assert_not_called()
+        assert not os.path.exists(state_path)
+
+    def test_skips_already_processed(self, tmp_path):
+        """Skip messages that are already in the state file."""
+        mock_service = self._build_mock_service(
+            messages=[{"id": "msg1"}, {"id": "msg2"}],
+            msg_data={
+                "msg1": {"domain": "amazon.com", "subject": "receipt"},
+                "msg2": {"domain": "unknown.com", "subject": "hello"},
+            },
+        )
+        state_path = str(tmp_path / "state.json")
+        with open(state_path, "w") as f:
+            json.dump(["msg1"], f)
+
+        with patch("organize_gmail.time.sleep"):
+            count = run_bulk_cleanup(mock_service, RULES, state_path)
+
+        assert count == 1
+        assert mock_service.users().messages().modify.call_count == 1
+
+    def test_state_file_saved_after_batch(self, tmp_path):
+        """Processed IDs are saved to state file."""
+        mock_service = self._build_mock_service(
+            messages=[{"id": "msg1"}],
+            msg_data={"msg1": {"domain": "amazon.com", "subject": "receipt"}},
+        )
+        state_path = str(tmp_path / "state.json")
+
+        with patch("organize_gmail.time.sleep"):
+            run_bulk_cleanup(mock_service, RULES, state_path)
+
+        with open(state_path, "r") as f:
+            saved = set(json.load(f))
+        assert "msg1" in saved
+
+
+class TestBuildFilterQuery:
+    """Tests for building Gmail filter query strings."""
+
+    def test_domain_only(self):
+        rule = {
+            "label": "Receipts",
+            "domains": ["amazon.com", "stripe.com"],
+            "subject_keywords": [],
+            "match_mode": "any",
+        }
+        result = build_filter_query(rule)
+        assert result == "(from:amazon.com OR from:stripe.com)"
+
+    def test_keywords_only(self):
+        rule = {
+            "label": "Promotions",
+            "domains": [],
+            "subject_keywords": ["sale", "discount"],
+            "match_mode": "any",
+        }
+        result = build_filter_query(rule)
+        assert result == "(subject:sale OR subject:discount)"
+
+    def test_domain_and_keywords_any_mode(self):
+        rule = {
+            "label": "Receipts",
+            "domains": ["amazon.com"],
+            "subject_keywords": ["invoice", "receipt"],
+            "match_mode": "any",
+        }
+        result = build_filter_query(rule)
+        assert result == "(from:amazon.com) OR (subject:invoice OR subject:receipt)"
+
+    def test_domain_and_keywords_all_mode(self):
+        rule = {
+            "label": "Work",
+            "domains": ["company.com"],
+            "subject_keywords": ["urgent"],
+            "match_mode": "all",
+        }
+        result = build_filter_query(rule)
+        assert result == "(from:company.com) AND (subject:urgent)"
+
+    def test_empty_rule_returns_empty(self):
+        rule = {
+            "label": "Empty",
+            "domains": [],
+            "subject_keywords": [],
+            "match_mode": "any",
+        }
+        result = build_filter_query(rule)
+        assert result == ""
+
+
+class TestCreateGmailFilter:
+    """Tests for creating native Gmail filters."""
+
+    def test_creates_filter_with_query(self):
+        mock_service = Mock()
+        mock_create = Mock()
+        mock_create.execute.return_value = {"id": "Filter_1"}
+        mock_filters = Mock()
+        mock_filters.create.return_value = mock_create
+        mock_settings = Mock()
+        mock_settings.filters.return_value = mock_filters
+        mock_users = Mock()
+        mock_users.settings.return_value = mock_settings
+        mock_service.users.return_value = mock_users
+
+        rule = {
+            "label": "Receipts",
+            "domains": ["amazon.com"],
+            "subject_keywords": [],
+            "match_mode": "any",
+        }
+
+        result = create_gmail_filter(mock_service, rule, "Label_R")
+
+        assert result == {"id": "Filter_1"}
+        mock_filters.create.assert_called_once()
+        call_kwargs = mock_filters.create.call_args[1]
+        assert call_kwargs["body"]["criteria"]["query"] == "(from:amazon.com)"
+        assert call_kwargs["body"]["action"]["addLabelIds"] == ["Label_R"]
+
+    def test_empty_query_returns_none(self):
+        mock_service = Mock()
+        rule = {
+            "label": "Empty",
+            "domains": [],
+            "subject_keywords": [],
+            "match_mode": "any",
+        }
+
+        result = create_gmail_filter(mock_service, rule, "Label_X")
+
+        assert result is None
+
+
+class TestRunFilterSetup:
+    """Tests for filter setup orchestration."""
+
+    def test_creates_filters_for_all_rules(self):
+        mock_service = Mock()
+
+        mock_label_list = Mock()
+        mock_label_list.execute.return_value = {
+            "labels": [
+                {"id": "Label_R", "name": "Receipts"},
+                {"id": "Label_N", "name": "Newsletters"},
+            ]
+        }
+        mock_labels = Mock()
+        mock_labels.list.return_value = mock_label_list
+
+        mock_filter_create = Mock()
+        mock_filter_create.execute.return_value = {"id": "Filter_1"}
+        mock_filters = Mock()
+        mock_filters.create.return_value = mock_filter_create
+        mock_settings = Mock()
+        mock_settings.filters.return_value = mock_filters
+        mock_users = Mock()
+        mock_users.labels.return_value = mock_labels
+        mock_users.settings.return_value = mock_settings
+        mock_service.users.return_value = mock_users
+
+        test_rules = [
+            {
+                "label": "Receipts",
+                "domains": ["amazon.com"],
+                "subject_keywords": [],
+                "match_mode": "any",
+            },
+            {
+                "label": "Newsletters",
+                "domains": ["substack.com"],
+                "subject_keywords": [],
+                "match_mode": "any",
+            },
+        ]
+
+        with patch("organize_gmail.time.sleep"):
+            run_filter_setup(mock_service, test_rules)
+
+        assert mock_filters.create.call_count == 2
+
+
+class TestMain:
+    """Tests for CLI entry point."""
+
+    @patch("organize_gmail.authenticate")
+    @patch("organize_gmail.run_bulk_cleanup")
+    @patch("organize_gmail.run_filter_setup")
+    def test_cleanup_flag_runs_bulk_cleanup(
+        self, mock_filter_setup, mock_cleanup, mock_auth
+    ):
+        mock_service = Mock()
+        mock_auth.return_value = mock_service
+
+        with patch("sys.argv", ["organize_gmail.py", "--cleanup"]):
+            main()
+
+        mock_auth.assert_called_once_with("credentials.json", "token.json")
+        mock_cleanup.assert_called_once_with(
+            mock_service, RULES, "processed_state.json", dry_run=False
+        )
+        mock_filter_setup.assert_not_called()
+
+    @patch("organize_gmail.authenticate")
+    @patch("organize_gmail.run_bulk_cleanup")
+    @patch("organize_gmail.run_filter_setup")
+    def test_setup_filters_flag_runs_filter_setup(
+        self, mock_filter_setup, mock_cleanup, mock_auth
+    ):
+        mock_service = Mock()
+        mock_auth.return_value = mock_service
+
+        with patch("sys.argv", ["organize_gmail.py", "--setup-filters"]):
+            main()
+
+        mock_auth.assert_called_once()
+        mock_cleanup.assert_not_called()
+        mock_filter_setup.assert_called_once_with(mock_service, RULES)
+
+    @patch("organize_gmail.authenticate")
+    @patch("organize_gmail.run_bulk_cleanup")
+    @patch("organize_gmail.run_filter_setup")
+    def test_both_flags_runs_both(
+        self, mock_filter_setup, mock_cleanup, mock_auth
+    ):
+        mock_service = Mock()
+        mock_auth.return_value = mock_service
+
+        with patch(
+            "sys.argv",
+            ["organize_gmail.py", "--cleanup", "--setup-filters"],
+        ):
+            main()
+
+        mock_cleanup.assert_called_once()
+        mock_filter_setup.assert_called_once()
+
+    @patch("organize_gmail.authenticate")
+    @patch("organize_gmail.run_bulk_cleanup")
+    def test_dry_run_passed_to_cleanup(self, mock_cleanup, mock_auth):
+        mock_service = Mock()
+        mock_auth.return_value = mock_service
+
+        with patch(
+            "sys.argv",
+            ["organize_gmail.py", "--cleanup", "--dry-run"],
+        ):
+            main()
+
+        mock_cleanup.assert_called_once_with(
+            mock_service, RULES, "processed_state.json", dry_run=True
+        )
+
+    @patch("organize_gmail.authenticate")
+    def test_no_flags_prints_help(self, mock_auth):
+        with patch("sys.argv", ["organize_gmail.py"]):
+            with pytest.raises(SystemExit) as exc_info:
+                main()
+
+        assert exc_info.value.code == 1
+        mock_auth.assert_not_called()
+
+    @patch("organize_gmail.authenticate")
+    @patch("organize_gmail.run_bulk_cleanup")
+    def test_custom_paths(self, mock_cleanup, mock_auth):
+        mock_service = Mock()
+        mock_auth.return_value = mock_service
+
+        with patch(
+            "sys.argv",
+            [
+                "organize_gmail.py",
+                "--cleanup",
+                "--credentials",
+                "/path/creds.json",
+                "--token",
+                "/path/token.json",
+                "--state",
+                "/path/state.json",
+            ],
+        ):
+            main()
+
+        mock_auth.assert_called_once_with("/path/creds.json", "/path/token.json")
+        mock_cleanup.assert_called_once_with(
+            mock_service, RULES, "/path/state.json", dry_run=False
+        )
