@@ -5,11 +5,15 @@ import json
 import os
 import time
 
-import requests
+from dotenv import load_dotenv
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
+from openai import OpenAI
+
+# Load environment variables from .env file
+load_dotenv()
 
 # ============ RULES ============
 
@@ -422,40 +426,47 @@ def build_categorization_prompt(domains_chunk):
     return "\n".join(lines)
 
 
-def call_openrouter(api_key, messages, model="anthropic/claude-sonnet-4"):
-    """Call OpenRouter API for LLM categorization."""
+# Create LLM client from environment variables
+_llm_client = None
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-        "HTTP-Referer": "https://github.com/local-gmail-organizer",
-        "X-Title": "Gmail Organizer",
-    }
 
-    payload = {
-        "model": model,
-        "messages": messages,
-        "response_format": {"type": "json_object"},
-    }
+def get_llm_client():
+    """Get or create the OpenAI-compatible LLM client."""
+    global _llm_client
+    if _llm_client is not None:
+        return _llm_client
 
-    response = requests.post(
-        "https://openrouter.ai/api/v1/chat/completions",
-        headers=headers,
-        json=payload,
-        timeout=120,
-    )
+    api_key = os.environ.get("OPENAI_API_KEY")
+    base_url = os.environ.get("OPENAI_BASE_URL")
 
-    if response.status_code != 200:
+    if not api_key:
         raise RuntimeError(
-            f"OpenRouter API error: {response.status_code} - {response.text}"
+            "Set OPENAI_API_KEY in your .env file or environment"
         )
 
-    data = response.json()
-    content = data["choices"][0]["message"]["content"]
-    return content
+    kwargs = {"api_key": api_key}
+    if base_url:
+        kwargs["base_url"] = base_url
+
+    _llm_client = OpenAI(**kwargs)
+    return _llm_client
 
 
-def categorize_domains(domain_data, api_key, chunk_size=50):
+def call_llm(messages, model=None):
+    """Call LLM API using OpenAI SDK."""
+    client = get_llm_client()
+    model = model or os.environ.get("OPENAI_MODEL", "gpt-4o")
+
+    response = client.chat.completions.create(
+        model=model,
+        messages=messages,
+        response_format={"type": "json_object"},
+    )
+
+    return response.choices[0].message.content
+
+
+def categorize_domains(domain_data, chunk_size=50):
     """Categorize domains using LLM in batched prompts."""
     chunks = chunk_domains(domain_data, chunk_size)
     all_categories = []
@@ -466,7 +477,7 @@ def categorize_domains(domain_data, api_key, chunk_size=50):
 
         print(f"  Analyzing batch {i + 1}/{len(chunks)} ({len(chunk)} domains)...")
         try:
-            response = call_openrouter(api_key, messages)
+            response = call_llm(messages)
             result = json.loads(response)
             categories = result.get("categories", [])
             all_categories.extend(categories)
@@ -528,14 +539,16 @@ def generate_rules(categories):
     return rules
 
 
-def analyze_emails(service, max_emails=1000, api_key=None):
+def analyze_emails(service, max_emails=1000):
     """Analyze emails and discover categories using LLM."""
     import sys
 
-    if not api_key:
-        api_key = os.environ.get("OPENROUTER_API_KEY")
-    if not api_key:
-        print("Error: Set OPENROUTER_API_KEY environment variable or pass --api-key")
+    # Verify LLM credentials are configured
+    try:
+        get_llm_client()
+    except RuntimeError as e:
+        print(f"Error: {e}")
+        print("Create a .env file with OPENAI_API_KEY and optionally OPENAI_BASE_URL")
         sys.exit(1)
 
     print(f"Fetching up to {max_emails} emails for analysis...")
@@ -586,7 +599,7 @@ def analyze_emails(service, max_emails=1000, api_key=None):
 
     # Categorize with LLM
     print(f"Categorizing domains with LLM (batch size: 50)...")
-    categories = categorize_domains(domain_data, api_key, chunk_size=50)
+    categories = categorize_domains(domain_data, chunk_size=50)
     categories = consolidate_categories(categories)
 
     print(f"\nDiscovered {len(categories)} categories:")
@@ -633,11 +646,6 @@ def main():
         help="Max emails to analyze (default: 1000)",
     )
     parser.add_argument(
-        "--api-key",
-        default=None,
-        help="OpenRouter API key (or set OPENROUTER_API_KEY env var)",
-    )
-    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Preview without making changes",
@@ -665,7 +673,7 @@ def main():
     service = authenticate(args.credentials, args.token)
 
     if args.analyze:
-        rules = analyze_emails(service, args.sample, args.api_key)
+        rules = analyze_emails(service, args.sample)
         print("\nApply these rules? (y/n): ", end="")
         response = input().strip().lower()
         if response == "y":

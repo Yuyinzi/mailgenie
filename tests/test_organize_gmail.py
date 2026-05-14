@@ -26,7 +26,8 @@ from organize_gmail import (
     aggregate_domains,
     chunk_domains,
     build_categorization_prompt,
-    call_openrouter,
+    call_llm,
+    get_llm_client,
     categorize_domains,
     consolidate_categories,
     generate_rules,
@@ -983,41 +984,70 @@ class TestBuildCategorizationPrompt:
         assert "No domains" in prompt or prompt == ""
 
 
-class TestCallOpenRouter:
-    """Tests for OpenRouter API calls."""
+class TestGetLLMClient:
+    """Tests for LLM client initialization."""
 
-    @patch("organize_gmail.requests.post")
-    def test_makes_post_request(self, mock_post):
+    def test_raises_without_api_key(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with patch("organize_gmail._llm_client", None):
+                with pytest.raises(RuntimeError):
+                    get_llm_client()
+
+    def test_uses_base_url_when_set(self):
+        with patch.dict(
+            os.environ,
+            {"OPENAI_API_KEY": "test-key", "OPENAI_BASE_URL": "https://custom.api/v1"},
+            clear=True,
+        ):
+            with patch("organize_gmail._llm_client", None):
+                with patch("organize_gmail.OpenAI") as mock_openai:
+                    mock_client = Mock()
+                    mock_openai.return_value = mock_client
+                    client = get_llm_client()
+                    assert client is mock_client
+                    mock_openai.assert_called_once_with(
+                        api_key="test-key", base_url="https://custom.api/v1"
+                    )
+
+
+class TestCallLLM:
+    """Tests for LLM API calls via OpenAI SDK."""
+
+    def test_calls_chat_completions(self):
+        mock_client = Mock()
         mock_response = Mock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {
-            "choices": [{"message": {"content": '{"categories": []}'}}]
-        }
-        mock_post.return_value = mock_response
+        mock_response.choices = [Mock(message=Mock(content='{"categories": []}'))]
+        mock_client.chat.completions.create.return_value = mock_response
 
-        result = call_openrouter("fake-key", [{"role": "user", "content": "test"}])
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}, clear=True):
+            with patch("organize_gmail._llm_client", mock_client):
+                result = call_llm([{"role": "user", "content": "test"}])
 
-        mock_post.assert_called_once()
-        call_args = mock_post.call_args
-        assert call_args[0][0] == "https://openrouter.ai/api/v1/chat/completions"
-        assert call_args[1]["headers"]["Authorization"] == "Bearer fake-key"
         assert result == '{"categories": []}'
+        mock_client.chat.completions.create.assert_called_once()
 
-    @patch("organize_gmail.requests.post")
-    def test_raises_on_error(self, mock_post):
+    def test_uses_model_from_env(self):
+        mock_client = Mock()
         mock_response = Mock()
-        mock_response.status_code = 401
-        mock_response.text = "Unauthorized"
-        mock_post.return_value = mock_response
+        mock_response.choices = [Mock(message=Mock(content='{}'))]
+        mock_client.chat.completions.create.return_value = mock_response
 
-        with pytest.raises(RuntimeError):
-            call_openrouter("bad-key", [{"role": "user", "content": "test"}])
+        with patch.dict(
+            os.environ,
+            {"OPENAI_API_KEY": "test-key", "OPENAI_MODEL": "gpt-4o-mini"},
+            clear=True,
+        ):
+            with patch("organize_gmail._llm_client", mock_client):
+                call_llm([{"role": "user", "content": "test"}])
+
+        call_kwargs = mock_client.chat.completions.create.call_args[1]
+        assert call_kwargs["model"] == "gpt-4o-mini"
 
 
 class TestCategorizeDomains:
     """Tests for domain categorization orchestration."""
 
-    @patch("organize_gmail.call_openrouter")
+    @patch("organize_gmail.call_llm")
     @patch("organize_gmail.time.sleep")
     def test_processes_all_chunks(self, mock_sleep, mock_call):
         mock_call.return_value = '{"categories": [{"name": "Shopping", "domains": ["amazon.com"], "keywords": ["order"]}]}'
@@ -1026,7 +1056,7 @@ class TestCategorizeDomains:
             "amazon.com": {"count": 5, "subjects": ["Order"]},
             "substack.com": {"count": 2, "subjects": ["Digest"]},
         }
-        result = categorize_domains(domain_data, "fake-key", chunk_size=1)
+        result = categorize_domains(domain_data, chunk_size=1)
 
         assert mock_call.call_count == 2
         assert len(result) == 2
