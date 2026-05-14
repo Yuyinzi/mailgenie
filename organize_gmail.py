@@ -12,8 +12,8 @@ from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 from openai import OpenAI
 
-# Load environment variables from .env file
-load_dotenv()
+# Load environment variables from .env file (overrides existing vars)
+load_dotenv(override=True)
 
 # ============ RULES ============
 
@@ -450,6 +450,7 @@ def get_llm_client():
 
     api_key = os.environ.get("OPENAI_API_KEY")
     base_url = os.environ.get("OPENAI_BASE_URL")
+    print(api_key, base_url)
 
     if not api_key:
         raise RuntimeError(
