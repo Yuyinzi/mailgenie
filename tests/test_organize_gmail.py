@@ -31,6 +31,7 @@ from organize_gmail import (
     categorize_domains,
     consolidate_categories,
     generate_rules,
+    run_relabel,
 )
 
 
@@ -1211,3 +1212,148 @@ class TestGenerateRules:
 
     def test_empty_categories(self):
         assert generate_rules([]) == []
+
+
+class TestRunRelabel:
+    """Tests for re-evaluating and fixing mislabeled emails."""
+
+    def test_fixes_mismatched_label(self):
+        """Email labeled 'Security' from leetcode.com gets relabeled to 'Jobs'."""
+        mock_service = Mock()
+
+        # Label mapping
+        mock_label_list = Mock()
+        mock_label_list.execute.return_value = {
+            "labels": [
+                {"id": "L_Sec", "name": "Security"},
+                {"id": "L_Jobs", "name": "Jobs"},
+                {"id": "L_Gen", "name": "General"},
+            ]
+        }
+        mock_labels = Mock()
+        mock_labels.list.return_value = mock_label_list
+        mock_users = Mock()
+        mock_users.labels.return_value = mock_labels
+        mock_service.users.return_value = mock_users
+
+        # Email currently labeled Security, from leetcode.com
+        mock_msg_get = Mock()
+        mock_msg_get.execute.return_value = {
+            "labelIds": ["L_Sec"],
+            "payload": {
+                "headers": [
+                    {"name": "From", "value": "noreply@leetcode.com"},
+                    {"name": "Subject", "value": "Daily Challenge"},
+                ]
+            },
+        }
+        mock_messages = Mock()
+        mock_messages.get.return_value = mock_msg_get
+        mock_messages.list.return_value = Mock(execute=Mock(return_value={
+            "messages": [{"id": "msg1"}],
+            "nextPageToken": None,
+        }))
+        mock_users.messages.return_value = mock_messages
+
+        rules = [
+            {"label": "Jobs", "domains": ["leetcode.com"], "subject_keywords": [], "match_mode": "any"},
+            {"label": "Security", "domains": ["bank.com"], "subject_keywords": [], "match_mode": "any"},
+        ]
+
+        with patch("organize_gmail.time.sleep"):
+            run_relabel(mock_service, rules)
+
+        # Should remove Security label and add Jobs label
+        modify_call = mock_messages.modify.call_args[1]
+        assert modify_call["body"]["removeLabelIds"] == ["L_Sec"]
+        assert modify_call["body"]["addLabelIds"] == ["L_Jobs"]
+
+    def test_skips_correctly_labeled(self):
+        """Email already correctly labeled is not touched."""
+        mock_service = Mock()
+
+        mock_label_list = Mock()
+        mock_label_list.execute.return_value = {
+            "labels": [
+                {"id": "L_Jobs", "name": "Jobs"},
+                {"id": "L_Gen", "name": "General"},
+            ]
+        }
+        mock_labels = Mock()
+        mock_labels.list.return_value = mock_label_list
+        mock_users = Mock()
+        mock_users.labels.return_value = mock_labels
+        mock_service.users.return_value = mock_users
+
+        mock_msg_get = Mock()
+        mock_msg_get.execute.return_value = {
+            "labelIds": ["L_Jobs"],
+            "payload": {
+                "headers": [
+                    {"name": "From", "value": "noreply@leetcode.com"},
+                    {"name": "Subject", "value": "Daily Challenge"},
+                ]
+            },
+        }
+        mock_messages = Mock()
+        mock_messages.get.return_value = mock_msg_get
+        mock_messages.list.return_value = Mock(execute=Mock(return_value={
+            "messages": [{"id": "msg1"}],
+            "nextPageToken": None,
+        }))
+        mock_users.messages.return_value = mock_messages
+
+        rules = [
+            {"label": "Jobs", "domains": ["leetcode.com"], "subject_keywords": [], "match_mode": "any"},
+        ]
+
+        with patch("organize_gmail.time.sleep"):
+            run_relabel(mock_service, rules)
+
+        mock_messages.modify.assert_not_called()
+
+    def test_dry_run_does_not_modify(self):
+        """Dry run shows changes but does not call modify."""
+        mock_service = Mock()
+
+        mock_label_list = Mock()
+        mock_label_list.execute.return_value = {
+            "labels": [
+                {"id": "L_Sec", "name": "Security"},
+                {"id": "L_Jobs", "name": "Jobs"},
+                {"id": "L_Gen", "name": "General"},
+            ]
+        }
+        mock_labels = Mock()
+        mock_labels.list.return_value = mock_label_list
+        mock_users = Mock()
+        mock_users.labels.return_value = mock_labels
+        mock_service.users.return_value = mock_users
+
+        mock_msg_get = Mock()
+        mock_msg_get.execute.return_value = {
+            "labelIds": ["L_Sec"],
+            "payload": {
+                "headers": [
+                    {"name": "From", "value": "noreply@leetcode.com"},
+                    {"name": "Subject", "value": "Daily Challenge"},
+                ]
+            },
+        }
+        mock_messages = Mock()
+        mock_messages.get.return_value = mock_msg_get
+        mock_messages.list.return_value = Mock(execute=Mock(return_value={
+            "messages": [{"id": "msg1"}],
+            "nextPageToken": None,
+        }))
+        mock_users.messages.return_value = mock_messages
+
+        rules = [
+            {"label": "Jobs", "domains": ["leetcode.com"], "subject_keywords": [], "match_mode": "any"},
+            {"label": "Security", "domains": ["bank.com"], "subject_keywords": [], "match_mode": "any"},
+        ]
+
+        with patch("organize_gmail.time.sleep"):
+            run_relabel(mock_service, rules, dry_run=True)
+
+        mock_messages.modify.assert_not_called()

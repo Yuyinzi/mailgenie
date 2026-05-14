@@ -233,6 +233,92 @@ def save_processed_ids(state_path, processed_ids):
 # ============ BULK CLEANUP ============
 
 
+def _get_label_map(service):
+    """Build name->id and id->name mappings for all Gmail labels."""
+    results = service.users().labels().list(userId="me").execute()
+    labels = results.get("labels", [])
+    return {l["name"]: l["id"] for l in labels}, {l["id"]: l["name"] for l in labels}
+
+
+def run_relabel(service, rules, dry_run=False):
+    """Re-evaluate already-labeled emails and fix mismatched labels."""
+    name_to_id, id_to_name = _get_label_map(service)
+
+    managed = {rule["label"] for rule in rules}
+    managed.add(DEFAULT_LABEL)
+    managed_ids = {name_to_id[n] for n in managed if n in name_to_id}
+
+    label_ids = {}
+    for name in managed:
+        label_ids[name] = get_or_create_label(service, name)
+
+    fixed = 0
+    checked = 0
+    page_token = None
+
+    while True:
+        results = (
+            service.users()
+            .messages()
+            .list(userId="me", maxResults=100, pageToken=page_token)
+            .execute()
+        )
+        messages = results.get("messages", [])
+        page_token = results.get("nextPageToken")
+
+        if not messages:
+            break
+
+        for msg_ref in messages:
+            msg_id = msg_ref["id"]
+            msg = (
+                service.users()
+                .messages()
+                .get(
+                    userId="me",
+                    id=msg_id,
+                    format="metadata",
+                    metadataHeaders=["From", "Subject"],
+                )
+                .execute()
+            )
+
+            current_ids = msg.get("labelIds", [])
+            current_managed = [id_to_name[lid] for lid in current_ids if lid in managed_ids]
+
+            if not current_managed:
+                continue
+
+            checked += 1
+            headers = msg.get("payload", {}).get("headers", [])
+            sender_domain = extract_sender_domain(headers)
+            subject = extract_subject(headers)
+
+            new_label = match_message(sender_domain, subject, rules)
+            if new_label is None:
+                new_label = DEFAULT_LABEL
+
+            if new_label != current_managed[0]:
+                remove_ids = [name_to_id[n] for n in current_managed if n in name_to_id]
+                if not dry_run:
+                    service.users().messages().modify(
+                        userId="me",
+                        id=msg_id,
+                        body={
+                            "removeLabelIds": remove_ids,
+                            "addLabelIds": [label_ids[new_label]],
+                        },
+                    ).execute()
+                    time.sleep(0.1)
+                print(f"  {current_managed[0]} → {new_label}")
+                fixed += 1
+
+        if not page_token:
+            break
+
+    print(f"\nDone! Checked {checked} labeled emails, fixed {fixed}.")
+
+
 def run_bulk_cleanup(service, rules, state_path, dry_run=False):
     """Orchestrate bulk labeling of unlabeled emails."""
     processed_ids = load_processed_ids(state_path)
@@ -484,7 +570,6 @@ def get_llm_client():
 
     api_key = os.environ.get("OPENAI_API_KEY")
     base_url = os.environ.get("OPENAI_BASE_URL")
-    print(api_key, base_url)
 
     if not api_key:
         raise RuntimeError(
@@ -682,6 +767,11 @@ def main():
         "--setup-filters", action="store_true", help="Create Gmail filters"
     )
     parser.add_argument(
+        "--relabel",
+        action="store_true",
+        help="Re-evaluate already-labeled emails and fix mismatched labels",
+    )
+    parser.add_argument(
         "--analyze",
         action="store_true",
         help="Analyze emails and discover categories using LLM",
@@ -718,7 +808,7 @@ def main():
 
     args = parser.parse_args()
 
-    if not args.cleanup and not args.setup_filters and not args.analyze:
+    if not args.cleanup and not args.setup_filters and not args.analyze and not args.relabel:
         parser.print_help()
         sys.exit(1)
 
@@ -742,6 +832,9 @@ def main():
         else:
             print("Rules saved but not applied. Review generated_rules.json")
         return
+
+    if args.relabel:
+        run_relabel(service, rules, dry_run=args.dry_run)
 
     if args.cleanup:
         run_bulk_cleanup(
