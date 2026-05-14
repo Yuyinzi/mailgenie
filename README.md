@@ -116,6 +116,10 @@ python organize_gmail.py --cleanup --dry-run
 
 # Re-run cleanup to catch new emails (only processes unlabeled ones)
 python organize_gmail.py --cleanup
+
+# Apply previously-generated rules (e.g., after re-authenticating)
+python organize_gmail.py --setup-filters --rules-file generated_rules.json
+python organize_gmail.py --cleanup --rules-file generated_rules.json
 ```
 
 ### All CLI options
@@ -125,6 +129,8 @@ python organize_gmail.py --cleanup
 --setup-filters        Create Gmail filters
 --analyze              Analyze emails and discover categories using LLM
 --sample N             Max emails to analyze (default: 1000)
+--rules-file PATH      Load rules from JSON file instead of hardcoded RULES
+                       (e.g., generated_rules.json from a previous --analyze run)
 --dry-run              Preview without making changes
 --credentials PATH     Path to credentials.json (default: credentials.json)
 --token PATH           Path to token.json (default: token.json)
@@ -177,16 +183,38 @@ This is much more accurate than hardcoded rules because it discovers categories 
 - **Never modifies email content** — only changes labels
 - **Never archives emails** — labeled emails stay in the inbox
 - **Dry-run mode** available to preview changes
-- Uses `gmail.modify` OAuth scope (read + label + delete), but the code only performs label operations
+- Uses OAuth scopes:
+  - `gmail.modify` — for reading and labeling emails (the code only labels, never deletes)
+  - `gmail.settings.basic` — for creating Gmail filters
+- `.env` file is gitignored to prevent committing your API key
+- `token.json` has restricted file permissions (`0o600`)
 
 ## Troubleshooting
 
 **"Error: Set OPENAI_API_KEY in your .env file"**
 - Create a `.env` file and add `OPENAI_API_KEY=your-key`
+- The `.env` file overrides existing environment variables (e.g., from `.zshrc`)
+
+**".env not being read / wrong API key used"**
+- Check that `.env` is in the project root directory (same folder as `organize_gmail.py`)
+- The script uses `load_dotenv(override=True)` so `.env` values take precedence over shell env vars
 
 **"ModuleNotFoundError: No module named 'openai'"**
 - Make sure your virtual environment is activated: `source venv/bin/activate`
 - Re-install dependencies: `pip install -r requirements-dev.txt`
+
+**Labels were created but no filters appear in Gmail Settings**
+- This usually means your `token.json` was issued before `gmail.settings.basic` scope was added
+- Fix: delete `token.json` and re-authenticate:
+  ```bash
+  rm token.json
+  python organize_gmail.py --setup-filters --rules-file generated_rules.json
+  ```
+- The OAuth consent screen will show the new scope; approve it
+
+**"Authorized user info was not in the expected format"**
+- Your `token.json` is malformed (likely from an interrupted first run)
+- The script will auto-delete it and start fresh on the next run
 
 **OAuth consent screen appears every time**
 - Check that `token.json` exists in the project directory
