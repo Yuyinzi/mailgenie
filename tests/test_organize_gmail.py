@@ -22,6 +22,14 @@ from organize_gmail import (
     create_gmail_filter,
     run_filter_setup,
     main,
+    fetch_all_messages,
+    aggregate_domains,
+    chunk_domains,
+    build_categorization_prompt,
+    call_openrouter,
+    categorize_domains,
+    consolidate_categories,
+    generate_rules,
 )
 
 
@@ -857,3 +865,225 @@ class TestMain:
         mock_cleanup.assert_called_once_with(
             mock_service, RULES, "/path/state.json", dry_run=False
         )
+
+
+class TestFetchAllMessages:
+    """Tests for fetching all messages (not just inbox)."""
+
+    def test_fetches_messages_without_query(self):
+        mock_service = Mock()
+        mock_list = Mock()
+        mock_list.execute.return_value = {
+            "messages": [{"id": "msg1"}, {"id": "msg2"}],
+            "nextPageToken": None,
+        }
+        mock_messages = Mock()
+        mock_messages.list.return_value = mock_list
+        mock_users = Mock()
+        mock_users.messages.return_value = mock_messages
+        mock_service.users.return_value = mock_users
+
+        result, next_token = fetch_all_messages(mock_service, max_results=100)
+
+        assert len(result) == 2
+        assert next_token is None
+        call_kwargs = mock_messages.list.call_args[1]
+        assert call_kwargs["q"] == ""
+        assert call_kwargs["userId"] == "me"
+        assert call_kwargs["maxResults"] == 100
+
+    def test_returns_next_page_token(self):
+        mock_service = Mock()
+        mock_list = Mock()
+        mock_list.execute.return_value = {
+            "messages": [{"id": "msg1"}],
+            "nextPageToken": "token456",
+        }
+        mock_messages = Mock()
+        mock_messages.list.return_value = mock_list
+        mock_users = Mock()
+        mock_users.messages.return_value = mock_messages
+        mock_service.users.return_value = mock_users
+
+        result, next_token = fetch_all_messages(mock_service, page_token="token123")
+
+        assert next_token == "token456"
+
+
+class TestAggregateDomains:
+    """Tests for aggregating email data by domain."""
+
+    def test_groups_by_domain(self):
+        email_data = [
+            {"domain": "amazon.com", "subject": "Order 123"},
+            {"domain": "amazon.com", "subject": "Receipt"},
+            {"domain": "substack.com", "subject": "Weekly digest"},
+        ]
+        result = aggregate_domains(email_data)
+
+        assert result["amazon.com"]["count"] == 2
+        assert "Order 123" in result["amazon.com"]["subjects"]
+        assert "Receipt" in result["amazon.com"]["subjects"]
+        assert result["substack.com"]["count"] == 1
+
+    def test_limits_sample_subjects(self):
+        email_data = [
+            {"domain": "amazon.com", "subject": f"Order {i}"}
+            for i in range(10)
+        ]
+        result = aggregate_domains(email_data, max_subjects=5)
+
+        assert result["amazon.com"]["count"] == 10
+        assert len(result["amazon.com"]["subjects"]) == 5
+
+    def test_empty_input(self):
+        assert aggregate_domains([]) == {}
+
+
+class TestChunkDomains:
+    """Tests for chunking domain data."""
+
+    def test_chunks_correctly(self):
+        domain_data = {f"domain{i}.com": {"count": i} for i in range(10)}
+        chunks = chunk_domains(domain_data, chunk_size=3)
+
+        assert len(chunks) == 4
+        assert len(chunks[0]) == 3
+        assert len(chunks[-1]) == 1
+
+    def test_single_chunk(self):
+        domain_data = {"a.com": {"count": 1}}
+        chunks = chunk_domains(domain_data, chunk_size=10)
+
+        assert len(chunks) == 1
+        assert len(chunks[0]) == 1
+
+    def test_empty(self):
+        assert chunk_domains({}, chunk_size=5) == []
+
+
+class TestBuildCategorizationPrompt:
+    """Tests for building LLM prompts."""
+
+    def test_includes_domain_data(self):
+        chunk = {
+            "amazon.com": {"count": 5, "subjects": ["Order", "Receipt"]},
+            "substack.com": {"count": 2, "subjects": ["Digest"]},
+        }
+        prompt = build_categorization_prompt(chunk)
+
+        assert "amazon.com" in prompt
+        assert "5 emails" in prompt
+        assert "Order" in prompt
+        assert "substack.com" in prompt
+        assert "json" in prompt.lower()
+
+    def test_empty_chunk(self):
+        prompt = build_categorization_prompt({})
+        assert "No domains" in prompt or prompt == ""
+
+
+class TestCallOpenRouter:
+    """Tests for OpenRouter API calls."""
+
+    @patch("organize_gmail.requests.post")
+    def test_makes_post_request(self, mock_post):
+        mock_response = Mock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            "choices": [{"message": {"content": '{"categories": []}'}}]
+        }
+        mock_post.return_value = mock_response
+
+        result = call_openrouter("fake-key", [{"role": "user", "content": "test"}])
+
+        mock_post.assert_called_once()
+        call_args = mock_post.call_args
+        assert call_args[0][0] == "https://openrouter.ai/api/v1/chat/completions"
+        assert call_args[1]["headers"]["Authorization"] == "Bearer fake-key"
+        assert result == '{"categories": []}'
+
+    @patch("organize_gmail.requests.post")
+    def test_raises_on_error(self, mock_post):
+        mock_response = Mock()
+        mock_response.status_code = 401
+        mock_response.text = "Unauthorized"
+        mock_post.return_value = mock_response
+
+        with pytest.raises(RuntimeError):
+            call_openrouter("bad-key", [{"role": "user", "content": "test"}])
+
+
+class TestCategorizeDomains:
+    """Tests for domain categorization orchestration."""
+
+    @patch("organize_gmail.call_openrouter")
+    @patch("organize_gmail.time.sleep")
+    def test_processes_all_chunks(self, mock_sleep, mock_call):
+        mock_call.return_value = '{"categories": [{"name": "Shopping", "domains": ["amazon.com"], "keywords": ["order"]}]}'
+
+        domain_data = {
+            "amazon.com": {"count": 5, "subjects": ["Order"]},
+            "substack.com": {"count": 2, "subjects": ["Digest"]},
+        }
+        result = categorize_domains(domain_data, "fake-key", chunk_size=1)
+
+        assert mock_call.call_count == 2
+        assert len(result) == 2
+        assert result[0]["name"] == "Shopping"
+
+
+class TestConsolidateCategories:
+    """Tests for merging similar category names."""
+
+    def test_exact_duplicates_merged(self):
+        results = [
+            {"name": "Newsletters", "domains": ["a.com"], "keywords": ["digest"]},
+            {"name": "Newsletters", "domains": ["b.com"], "keywords": ["weekly"]},
+        ]
+        consolidated = consolidate_categories(results)
+
+        assert len(consolidated) == 1
+        assert "a.com" in consolidated[0]["domains"]
+        assert "b.com" in consolidated[0]["domains"]
+
+    def test_similar_names_merged(self):
+        results = [
+            {"name": "Receipt", "domains": ["a.com"], "keywords": []},
+            {"name": "Receipts", "domains": ["b.com"], "keywords": []},
+        ]
+        consolidated = consolidate_categories(results)
+
+        assert len(consolidated) == 1
+        assert "a.com" in consolidated[0]["domains"]
+        assert "b.com" in consolidated[0]["domains"]
+
+    def test_different_names_kept(self):
+        results = [
+            {"name": "Newsletters", "domains": ["a.com"], "keywords": []},
+            {"name": "Receipts", "domains": ["b.com"], "keywords": []},
+        ]
+        consolidated = consolidate_categories(results)
+
+        assert len(consolidated) == 2
+
+
+class TestGenerateRules:
+    """Tests for converting categories to RULES format."""
+
+    def test_converts_to_rules(self):
+        categories = [
+            {"name": "Receipts", "domains": ["amazon.com", "stripe.com"], "keywords": ["invoice", "receipt"]},
+            {"name": "Newsletters", "domains": ["substack.com"], "keywords": ["digest"]},
+        ]
+        rules = generate_rules(categories)
+
+        assert len(rules) == 2
+        assert rules[0]["label"] == "Receipts"
+        assert rules[0]["domains"] == ["amazon.com", "stripe.com"]
+        assert rules[0]["subject_keywords"] == ["invoice", "receipt"]
+        assert rules[0]["match_mode"] == "any"
+        assert rules[1]["label"] == "Newsletters"
+
+    def test_empty_categories(self):
+        assert generate_rules([]) == []
