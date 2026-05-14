@@ -1,0 +1,208 @@
+# Gmail Organizer
+
+A Python script that organizes your Gmail inbox by automatically labeling emails and creating Gmail filters. It can either use built-in rules or discover categories from your actual email history using an LLM.
+
+## Features
+
+- **Bulk cleanup** — Labels all unlabeled emails in your inbox based on rules
+- **LLM-powered analysis** (`--analyze`) — Automatically discovers categories by analyzing your email history
+- **Native Gmail filters** — Creates filters so future emails are auto-organized
+- **Re-runnable** — Tracks processed emails so re-runs only handle new messages
+- **Dry-run mode** — Preview what would happen without making changes
+- **Never deletes emails** — Only adds labels, never removes or deletes anything
+
+## Installation
+
+```bash
+# Clone or navigate to the project directory
+cd /path/to/gmail-organizer
+
+# Create virtual environment
+python3 -m venv venv
+source venv/bin/activate
+
+# Install dependencies
+pip install -r requirements-dev.txt
+```
+
+## Configuration
+
+### 1. Gmail API Credentials
+
+You need a `credentials.json` file from Google Cloud:
+
+1. Go to [Google Cloud Console](https://console.cloud.google.com/)
+2. Create a new project (or use an existing one)
+3. Enable the **Gmail API** (APIs & Services > Library > Gmail API > Enable)
+4. Go to **Credentials** > **Create Credentials** > **OAuth client ID**
+5. Select **Desktop app** as the application type
+6. Download the JSON file and rename it to `credentials.json`
+7. Place it in the project root directory
+
+On first run, the script will open a browser for OAuth consent. A `token.json` file will be created automatically for subsequent runs.
+
+### 2. LLM Configuration (for `--analyze` mode)
+
+Copy the example file and fill in your values:
+
+```bash
+cp .env.example .env
+```
+
+Edit `.env`:
+
+```bash
+# Required: Your OpenAI-compatible API key
+OPENAI_API_KEY=your-key-here
+
+# Optional: Custom base URL for providers like OpenRouter, Ollama, Azure
+# OPENAI_BASE_URL=https://openrouter.ai/api/v1
+
+# Optional: Model to use (defaults to gpt-4o)
+# OPENAI_MODEL=gpt-4o
+```
+
+**Supported providers:**
+- **OpenAI** (default): Set `OPENAI_API_KEY` only
+- **OpenRouter**: Set `OPENAI_BASE_URL=https://openrouter.ai/api/v1` and use any model like `anthropic/claude-sonnet-4`
+- **Ollama** (local): Set `OPENAI_BASE_URL=http://localhost:11434/v1` and model like `llama3.1`
+- **Azure OpenAI**: Set `OPENAI_BASE_URL` to your deployment endpoint
+
+## Usage
+
+### Analyze your emails and discover categories (recommended first step)
+
+```bash
+source venv/bin/activate
+
+# Analyze up to 1000 emails and let the LLM suggest categories
+python organize_gmail.py --analyze --sample 1000
+```
+
+This will:
+1. Fetch your emails from Gmail
+2. Extract sender domains and sample subjects
+3. Send batched prompts to the LLM (50 domains per batch)
+4. Show discovered categories (e.g., "Receipts: 12 domains", "Newsletters: 8 domains")
+5. Save rules to `generated_rules.json`
+6. Ask if you want to apply them
+
+If you approve, it labels existing emails and creates Gmail filters automatically.
+
+### Run bulk cleanup with built-in rules
+
+```bash
+python organize_gmail.py --cleanup
+```
+
+Labels all unlabeled inbox emails using the hardcoded rules (Receipts, Newsletters, Social, Promotions). Unmatched emails get a "General" label.
+
+### Create Gmail filters for future emails
+
+```bash
+python organize_gmail.py --setup-filters
+```
+
+Creates native Gmail filters so incoming emails matching your rules are auto-labeled by Gmail's servers.
+
+### Combine operations
+
+```bash
+# Full setup: cleanup + create filters
+python organize_gmail.py --cleanup --setup-filters
+
+# Preview without making changes
+python organize_gmail.py --cleanup --dry-run
+
+# Re-run cleanup to catch new emails (only processes unlabeled ones)
+python organize_gmail.py --cleanup
+```
+
+### All CLI options
+
+```
+--cleanup              Run bulk cleanup
+--setup-filters        Create Gmail filters
+--analyze              Analyze emails and discover categories using LLM
+--sample N             Max emails to analyze (default: 1000)
+--dry-run              Preview without making changes
+--credentials PATH     Path to credentials.json (default: credentials.json)
+--token PATH           Path to token.json (default: token.json)
+--state PATH           Path to state file (default: processed_state.json)
+```
+
+## How It Works
+
+### Built-in Rules
+
+The script comes with a default set of rules:
+
+| Category | Domains | Subject Keywords |
+|----------|---------|------------------|
+| Receipts | amazon.com, stripe.com, paypal.com | invoice, receipt, order confirmed, payment |
+| Newsletters | substack.com, mailchimp.com | newsletter, weekly, digest |
+| Social | twitter.com, facebook.com, linkedin.com | notification, alert, update |
+| Promotions | (any) | sale, discount, offer, deal, promo |
+
+Emails that don't match any rule are labeled "General".
+
+### LLM Analysis
+
+When you run `--analyze`, the script:
+
+1. Fetches emails from your Gmail account
+2. Groups them by sender domain and collects sample subjects
+3. Sends batches of ~50 domains to the LLM with a prompt like:
+   > "Categorize these sender domains into logical groups. Here are sample subjects..."
+4. The LLM returns JSON with category names, domains, and keywords
+5. Similar categories are merged (e.g., "Newsletter" + "Newsletters")
+6. Rules are generated and saved to `generated_rules.json`
+
+This is much more accurate than hardcoded rules because it discovers categories based on your actual email patterns.
+
+## Files
+
+| File | Purpose |
+|------|---------|
+| `organize_gmail.py` | Main script |
+| `credentials.json` | Gmail OAuth credentials (you provide) |
+| `token.json` | Gmail OAuth token (auto-generated) |
+| `processed_state.json` | Tracks processed message IDs (auto-generated) |
+| `generated_rules.json` | LLM-discovered rules (auto-generated) |
+| `.env` | LLM API configuration (you create from `.env.example`) |
+
+## Safety
+
+- **Never deletes emails** — only adds labels
+- **Never modifies email content** — only changes labels
+- **Never archives emails** — labeled emails stay in the inbox
+- **Dry-run mode** available to preview changes
+- Uses `gmail.modify` OAuth scope (read + label + delete), but the code only performs label operations
+
+## Troubleshooting
+
+**"Error: Set OPENAI_API_KEY in your .env file"**
+- Create a `.env` file and add `OPENAI_API_KEY=your-key`
+
+**"ModuleNotFoundError: No module named 'openai'"**
+- Make sure your virtual environment is activated: `source venv/bin/activate`
+- Re-install dependencies: `pip install -r requirements-dev.txt`
+
+**OAuth consent screen appears every time**
+- Check that `token.json` exists in the project directory
+- Ensure the file has write permissions
+
+**Rate limit errors**
+- The script adds delays between API calls (0.1s for labeling, 0.5s for filters)
+- For very large inboxes, reduce `--sample` or run in multiple sessions
+
+## Development
+
+```bash
+# Run tests
+source venv/bin/activate
+pytest tests/ -v
+
+# Run specific test
+pytest tests/test_organize_gmail.py::TestMatchMessage -v
+```
