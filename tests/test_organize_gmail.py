@@ -1062,9 +1062,9 @@ class TestRunFilterSetup:
 class TestMain:
     """Tests for CLI entry point."""
 
-    @patch("organize_gmail.authenticate")
-    @patch("organize_gmail.run_bulk_cleanup")
-    @patch("organize_gmail.run_filter_setup")
+    @patch("organize_gmail.cli.authenticate")
+    @patch("organize_gmail.cli.run_bulk_cleanup")
+    @patch("organize_gmail.cli.run_filter_setup")
     def test_cleanup_flag_runs_bulk_cleanup(
         self, mock_filter_setup, mock_cleanup, mock_auth
     ):
@@ -1080,9 +1080,9 @@ class TestMain:
         )
         mock_filter_setup.assert_not_called()
 
-    @patch("organize_gmail.authenticate")
-    @patch("organize_gmail.run_bulk_cleanup")
-    @patch("organize_gmail.run_filter_setup")
+    @patch("organize_gmail.cli.authenticate")
+    @patch("organize_gmail.cli.run_bulk_cleanup")
+    @patch("organize_gmail.cli.run_filter_setup")
     def test_setup_filters_flag_runs_filter_setup(
         self, mock_filter_setup, mock_cleanup, mock_auth
     ):
@@ -1096,9 +1096,9 @@ class TestMain:
         mock_cleanup.assert_not_called()
         mock_filter_setup.assert_called_once_with(mock_service, RULES)
 
-    @patch("organize_gmail.authenticate")
-    @patch("organize_gmail.run_bulk_cleanup")
-    @patch("organize_gmail.run_filter_setup")
+    @patch("organize_gmail.cli.authenticate")
+    @patch("organize_gmail.cli.run_bulk_cleanup")
+    @patch("organize_gmail.cli.run_filter_setup")
     def test_both_flags_runs_both(
         self, mock_filter_setup, mock_cleanup, mock_auth
     ):
@@ -1114,8 +1114,8 @@ class TestMain:
         mock_cleanup.assert_called_once()
         mock_filter_setup.assert_called_once()
 
-    @patch("organize_gmail.authenticate")
-    @patch("organize_gmail.run_bulk_cleanup")
+    @patch("organize_gmail.cli.authenticate")
+    @patch("organize_gmail.cli.run_bulk_cleanup")
     def test_dry_run_passed_to_cleanup(self, mock_cleanup, mock_auth):
         mock_service = Mock()
         mock_auth.return_value = mock_service
@@ -1130,7 +1130,7 @@ class TestMain:
             mock_service, RULES, "processed_state.json", dry_run=True, matcher=None
         )
 
-    @patch("organize_gmail.authenticate")
+    @patch("organize_gmail.cli.authenticate")
     def test_no_flags_prints_help(self, mock_auth):
         with patch("sys.argv", ["organize_gmail.py"]):
             with pytest.raises(SystemExit) as exc_info:
@@ -1139,8 +1139,8 @@ class TestMain:
         assert exc_info.value.code == 1
         mock_auth.assert_not_called()
 
-    @patch("organize_gmail.authenticate")
-    @patch("organize_gmail.run_bulk_cleanup")
+    @patch("organize_gmail.cli.authenticate")
+    @patch("organize_gmail.cli.run_bulk_cleanup")
     def test_custom_paths(self, mock_cleanup, mock_auth):
         mock_service = Mock()
         mock_auth.return_value = mock_service
