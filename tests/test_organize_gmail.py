@@ -853,7 +853,7 @@ class TestRunBulkCleanup:
         )
         state_path = str(tmp_path / "state.json")
 
-        with patch("organize_gmail.time.sleep"):
+        with patch("organize_gmail.operations.time.sleep"):
             count = run_bulk_cleanup(mock_service, RULES, state_path)
 
         assert count == 2
@@ -871,7 +871,7 @@ class TestRunBulkCleanup:
         )
         state_path = str(tmp_path / "state.json")
 
-        with patch("organize_gmail.time.sleep"):
+        with patch("organize_gmail.operations.time.sleep"):
             count = run_bulk_cleanup(mock_service, RULES, state_path, dry_run=True)
 
         assert count == 1
@@ -891,7 +891,7 @@ class TestRunBulkCleanup:
         with open(state_path, "w") as f:
             json.dump(["msg1"], f)
 
-        with patch("organize_gmail.time.sleep"):
+        with patch("organize_gmail.operations.time.sleep"):
             count = run_bulk_cleanup(mock_service, RULES, state_path)
 
         assert count == 1
@@ -905,7 +905,7 @@ class TestRunBulkCleanup:
         )
         state_path = str(tmp_path / "state.json")
 
-        with patch("organize_gmail.time.sleep"):
+        with patch("organize_gmail.operations.time.sleep"):
             run_bulk_cleanup(mock_service, RULES, state_path)
 
         with open(state_path, "r") as f:
@@ -1053,7 +1053,7 @@ class TestRunFilterSetup:
             },
         ]
 
-        with patch("organize_gmail.time.sleep"):
+        with patch("organize_gmail.operations.time.sleep"):
             run_filter_setup(mock_service, test_rules)
 
         assert mock_filters.create.call_count == 2
@@ -1463,7 +1463,7 @@ class TestRunRelabel:
             {"label": "Security", "domains": ["bank.com"], "subject_keywords": [], "match_mode": "any"},
         ]
 
-        with patch("organize_gmail.time.sleep"):
+        with patch("organize_gmail.operations.time.sleep"):
             run_relabel(mock_service, rules)
 
         # Should remove Security label and add Jobs label
@@ -1510,7 +1510,7 @@ class TestRunRelabel:
             {"label": "Jobs", "domains": ["leetcode.com"], "subject_keywords": [], "match_mode": "any"},
         ]
 
-        with patch("organize_gmail.time.sleep"):
+        with patch("organize_gmail.operations.time.sleep"):
             run_relabel(mock_service, rules)
 
         mock_messages.modify.assert_not_called()
@@ -1556,7 +1556,7 @@ class TestRunRelabel:
             {"label": "Security", "domains": ["bank.com"], "subject_keywords": [], "match_mode": "any"},
         ]
 
-        with patch("organize_gmail.time.sleep"):
+        with patch("organize_gmail.operations.time.sleep"):
             run_relabel(mock_service, rules, dry_run=True)
 
         mock_messages.modify.assert_not_called()
