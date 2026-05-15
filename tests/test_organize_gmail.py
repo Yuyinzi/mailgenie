@@ -1287,7 +1287,7 @@ class TestGetLLMClient:
 
     def test_raises_without_api_key(self):
         with patch.dict(os.environ, {}, clear=True):
-            with patch("organize_gmail._llm_client", None):
+            with patch("organize_gmail.analysis._llm_client", None):
                 with pytest.raises(RuntimeError):
                     get_llm_client()
 
@@ -1297,8 +1297,8 @@ class TestGetLLMClient:
             {"OPENAI_API_KEY": "test-key", "OPENAI_BASE_URL": "https://custom.api/v1"},
             clear=True,
         ):
-            with patch("organize_gmail._llm_client", None):
-                with patch("organize_gmail.OpenAI") as mock_openai:
+            with patch("organize_gmail.analysis._llm_client", None):
+                with patch("organize_gmail.analysis.OpenAI") as mock_openai:
                     mock_client = Mock()
                     mock_openai.return_value = mock_client
                     client = get_llm_client()
@@ -1318,7 +1318,7 @@ class TestCallLLM:
         mock_client.chat.completions.create.return_value = mock_response
 
         with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}, clear=True):
-            with patch("organize_gmail._llm_client", mock_client):
+            with patch("organize_gmail.analysis._llm_client", mock_client):
                 result = call_llm([{"role": "user", "content": "test"}])
 
         assert result == '{"categories": []}'
@@ -1335,7 +1335,7 @@ class TestCallLLM:
             {"OPENAI_API_KEY": "test-key", "OPENAI_MODEL": "gpt-4o-mini"},
             clear=True,
         ):
-            with patch("organize_gmail._llm_client", mock_client):
+            with patch("organize_gmail.analysis._llm_client", mock_client):
                 call_llm([{"role": "user", "content": "test"}])
 
         call_kwargs = mock_client.chat.completions.create.call_args[1]
@@ -1345,8 +1345,8 @@ class TestCallLLM:
 class TestCategorizeDomains:
     """Tests for domain categorization orchestration."""
 
-    @patch("organize_gmail.call_llm")
-    @patch("organize_gmail.time.sleep")
+    @patch("organize_gmail.analysis.call_llm")
+    @patch("organize_gmail.analysis.time.sleep")
     def test_processes_all_chunks(self, mock_sleep, mock_call):
         mock_call.return_value = '{"categories": [{"name": "Shopping", "domains": ["amazon.com"], "keywords": ["order"]}]}'
 
