@@ -439,9 +439,9 @@ class TestExtractSubject:
 class TestAuthenticate:
     """Tests for Gmail API authentication."""
 
-    @patch("organize_gmail.build")
-    @patch("organize_gmail.os.path.exists")
-    @patch("organize_gmail.Credentials.from_authorized_user_file")
+    @patch("organize_gmail.gmail.build")
+    @patch("organize_gmail.gmail.os.path.exists")
+    @patch("organize_gmail.gmail.Credentials.from_authorized_user_file")
     def test_load_existing_valid_token(
         self, mock_from_file, mock_exists, mock_build
     ):
@@ -462,9 +462,9 @@ class TestAuthenticate:
         mock_build.assert_called_once_with("gmail", "v1", credentials=mock_creds)
         assert result is not None
 
-    @patch("organize_gmail.build")
-    @patch("organize_gmail.os.path.exists")
-    @patch("organize_gmail.Credentials.from_authorized_user_file")
+    @patch("organize_gmail.gmail.build")
+    @patch("organize_gmail.gmail.os.path.exists")
+    @patch("organize_gmail.gmail.Credentials.from_authorized_user_file")
     def test_token_not_exists_triggers_oauth(
         self, mock_from_file, mock_exists, mock_build
     ):
@@ -481,20 +481,20 @@ class TestAuthenticate:
         mock_build.return_value = Mock()
 
         with patch(
-            "organize_gmail.InstalledAppFlow.from_client_secrets_file",
+            "organize_gmail.gmail.InstalledAppFlow.from_client_secrets_file",
             return_value=mock_flow,
         ):
             with patch("builtins.open", mock_open()):
-                with patch("organize_gmail.os.chmod"):
+                with patch("organize_gmail.gmail.os.chmod"):
                     result = authenticate("credentials.json", "token.json")
 
         mock_flow.run_local_server.assert_called_once_with(port=0)
         mock_build.assert_called_once_with("gmail", "v1", credentials=mock_creds)
         assert result is not None
 
-    @patch("organize_gmail.build")
-    @patch("organize_gmail.os.path.exists")
-    @patch("organize_gmail.Credentials.from_authorized_user_file")
+    @patch("organize_gmail.gmail.build")
+    @patch("organize_gmail.gmail.os.path.exists")
+    @patch("organize_gmail.gmail.Credentials.from_authorized_user_file")
     def test_credentials_not_found_raises_error(
         self, mock_from_file, mock_exists, mock_build
     ):
@@ -507,9 +507,9 @@ class TestAuthenticate:
         assert "credentials.json" in str(exc_info.value)
         assert "README" in str(exc_info.value)
 
-    @patch("organize_gmail.build")
-    @patch("organize_gmail.os.path.exists")
-    @patch("organize_gmail.Credentials.from_authorized_user_file")
+    @patch("organize_gmail.gmail.build")
+    @patch("organize_gmail.gmail.os.path.exists")
+    @patch("organize_gmail.gmail.Credentials.from_authorized_user_file")
     def test_malformed_token_falls_back_to_oauth(
         self, mock_from_file, mock_exists, mock_build
     ):
@@ -526,13 +526,13 @@ class TestAuthenticate:
         mock_flow.run_local_server.return_value = mock_creds
         mock_build.return_value = Mock()
 
-        with patch("organize_gmail.os.remove") as mock_remove:
+        with patch("organize_gmail.gmail.os.remove") as mock_remove:
             with patch(
-                "organize_gmail.InstalledAppFlow.from_client_secrets_file",
+                "organize_gmail.gmail.InstalledAppFlow.from_client_secrets_file",
                 return_value=mock_flow,
             ):
                 with patch("builtins.open", mock_open()):
-                    with patch("organize_gmail.os.chmod"):
+                    with patch("organize_gmail.gmail.os.chmod"):
                         result = authenticate("credentials.json", "token.json")
 
         mock_remove.assert_called_once_with("token.json")
@@ -540,9 +540,9 @@ class TestAuthenticate:
         mock_build.assert_called_once_with("gmail", "v1", credentials=mock_creds)
         assert result is not None
 
-    @patch("organize_gmail.build")
-    @patch("organize_gmail.os.path.exists")
-    @patch("organize_gmail.Credentials.from_authorized_user_file")
+    @patch("organize_gmail.gmail.build")
+    @patch("organize_gmail.gmail.os.path.exists")
+    @patch("organize_gmail.gmail.Credentials.from_authorized_user_file")
     def test_expired_token_refreshes(
         self, mock_from_file, mock_exists, mock_build
     ):
@@ -556,7 +556,7 @@ class TestAuthenticate:
         mock_from_file.return_value = mock_creds
         mock_build.return_value = Mock()
 
-        with patch("organize_gmail.Request"):
+        with patch("organize_gmail.gmail.Request"):
             result = authenticate("credentials.json", "token.json")
 
         mock_creds.refresh.assert_called_once()
