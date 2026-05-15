@@ -15,17 +15,27 @@ A CLI tool that organizes your Gmail inbox — label emails, create filters, cou
 
 ## Installation
 
+### Global install (recommended)
+
+```bash
+# Install pipx once: brew install pipx && pipx ensurepath
+cd /path/to/gmail-organizer
+pipx install -e .
+```
+
+After that, `gmail-organizer` is available from any directory.
+
+### Venv install
+
 ```bash
 cd /path/to/gmail-organizer
-
-# Create virtual environment and install
 python3 -m venv venv
 source venv/bin/activate
 pip install -e .
-
-# The command is now available anywhere (inside the venv):
 gmail-organizer --help
 ```
+
+Command only works while the venv is activated.
 
 ## Configuration
 
