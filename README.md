@@ -1,6 +1,6 @@
 # Gmail Organizer
 
-A Python script that organizes your Gmail inbox by automatically labeling emails and creating Gmail filters. It can either use built-in rules or discover categories from your actual email history using an LLM.
+A CLI tool that organizes your Gmail inbox — label emails, create filters, count senders, and delete unwanted mail.
 
 ## Features
 
@@ -16,15 +16,15 @@ A Python script that organizes your Gmail inbox by automatically labeling emails
 ## Installation
 
 ```bash
-# Clone or navigate to the project directory
 cd /path/to/gmail-organizer
 
-# Create virtual environment
+# Create virtual environment and install
 python3 -m venv venv
 source venv/bin/activate
+pip install -e .
 
-# Install dependencies
-pip install -r requirements-dev.txt
+# The command is now available anywhere (inside the venv):
+gmail-organizer --help
 ```
 
 ## Configuration
@@ -78,7 +78,7 @@ OPENAI_API_KEY=your-key-here
 source venv/bin/activate
 
 # Analyze up to 1000 emails and let the LLM suggest categories
-python organize_gmail.py --analyze --sample 1000
+gmail-organizer --analyze --sample 1000
 ```
 
 This will:
@@ -94,7 +94,7 @@ If you approve, it labels existing emails and creates Gmail filters automaticall
 ### Run bulk cleanup with built-in rules
 
 ```bash
-python organize_gmail.py --cleanup
+gmail-organizer --cleanup
 ```
 
 Labels all unlabeled inbox emails using the hardcoded rules (Receipts, Newsletters, Social, Promotions). Unmatched emails get a "General" label.
@@ -108,13 +108,13 @@ By default, the script uses regex keyword matching. For better accuracy with sem
 pip install sentence-transformers
 
 # Use embedding matching with default model (all-MiniLM-L6-v2, ~80MB)
-python organize_gmail.py --cleanup --method embedding
+gmail-organizer --cleanup --method embedding
 
 # Use a different model
-python organize_gmail.py --cleanup --method embedding --embedding-model BAAI/bge-small-en
+gmail-organizer --cleanup --method embedding --embedding-model BAAI/bge-small-en
 
 # Adjust similarity threshold (default 0.4). Lower = more lenient, higher = stricter.
-python organize_gmail.py --cleanup --method embedding --embedding-threshold 0.5
+gmail-organizer --cleanup --method embedding --embedding-threshold 0.5
 ```
 
 **How it works:** The script embeds each email's `sender_domain + subject` and compares it to pre-computed embeddings for each category. The email is assigned to the closest category if the similarity exceeds the threshold. Otherwise it gets the "General" label.
@@ -129,7 +129,7 @@ Models are downloaded automatically on first use and cached locally.
 ### Create Gmail filters for future emails
 
 ```bash
-python organize_gmail.py --setup-filters
+gmail-organizer --setup-filters
 ```
 
 Creates native Gmail filters so incoming emails matching your rules are auto-labeled by Gmail's servers.
@@ -138,27 +138,27 @@ Creates native Gmail filters so incoming emails matching your rules are auto-lab
 
 ```bash
 # Full setup: cleanup + create filters
-python organize_gmail.py --cleanup --setup-filters
+gmail-organizer --cleanup --setup-filters
 
 # Preview without making changes
-python organize_gmail.py --cleanup --dry-run
+gmail-organizer --cleanup --dry-run
 
 # Re-run cleanup to catch new emails (only processes unlabeled ones)
-python organize_gmail.py --cleanup
+gmail-organizer --cleanup
 
 # Apply previously-generated rules (e.g., after re-authenticating)
-python organize_gmail.py --setup-filters --rules-file generated_rules.json
-python organize_gmail.py --cleanup --rules-file generated_rules.json
+gmail-organizer --setup-filters --rules-file generated_rules.json
+gmail-organizer --cleanup --rules-file generated_rules.json
 ```
 
 ### Count emails by sender
 
 ```bash
 # See who sends you the most email
-python organize_gmail.py --count
+gmail-organizer --count
 
 # Analyze more emails (default: 1000)
-python organize_gmail.py --count --sample 5000
+gmail-organizer --count --sample 5000
 ```
 
 This fetches your most recent emails and prints a sorted table showing the sender domain and count.
@@ -167,13 +167,13 @@ This fetches your most recent emails and prints a sorted table showing the sende
 
 ```bash
 # Preview first (always recommended)
-python organize_gmail.py --delete-sender spammer.com --dry-run
+gmail-organizer --delete-sender spammer.com --dry-run
 
 # Trash all emails from a sender (interactive confirmation required)
-python organize_gmail.py --delete-sender spammer.com
+gmail-organizer --delete-sender spammer.com
 
 # Limit how many to delete
-python organize_gmail.py --delete-sender spammer.com --sample 100
+gmail-organizer --delete-sender spammer.com --sample 100
 ```
 
 Emails are moved to Trash (recoverable for 30 days), not permanently deleted.
@@ -272,7 +272,7 @@ This is much more accurate than hardcoded rules because it discovers categories 
 - Fix: delete `token.json` and re-authenticate:
   ```bash
   rm token.json
-  python organize_gmail.py --setup-filters --rules-file generated_rules.json
+  gmail-organizer --setup-filters --rules-file generated_rules.json
   ```
 - The OAuth consent screen will show the new scope; approve it
 
@@ -307,8 +307,12 @@ This is much more accurate than hardcoded rules because it discovers categories 
 ## Development
 
 ```bash
-# Run tests
+# Install with dev dependencies
 source venv/bin/activate
+pip install -e ".[embedding]"
+pip install pytest
+
+# Run tests
 pytest tests/ -v
 
 # Run specific test
