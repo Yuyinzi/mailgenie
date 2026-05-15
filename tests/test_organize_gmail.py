@@ -4,37 +4,23 @@ from unittest.mock import Mock, patch, mock_open
 
 import pytest
 
-from organize_gmail import (
-    SCOPES,
-    RULES,
-    DEFAULT_LABEL,
-    match_message,
-    RegexMatcher,
-    EmbeddingMatcher,
-    extract_sender_domain,
-    extract_subject,
-    authenticate,
-    get_or_create_label,
-    fetch_unlabeled_messages,
-    apply_label,
-    load_processed_ids,
-    save_processed_ids,
-    run_bulk_cleanup,
-    build_filter_query,
-    create_gmail_filter,
-    run_filter_setup,
-    main,
-    fetch_all_messages,
-    aggregate_domains,
-    chunk_domains,
-    build_categorization_prompt,
-    call_llm,
-    get_llm_client,
-    categorize_domains,
-    consolidate_categories,
-    generate_rules,
-    run_relabel,
+from organize_gmail.config import SCOPES, RULES, DEFAULT_LABEL
+from organize_gmail.matching import match_message, RegexMatcher, EmbeddingMatcher
+from organize_gmail.gmail import (
+    extract_sender_domain, extract_subject, authenticate,
+    get_or_create_label, fetch_unlabeled_messages, apply_label,
+    load_processed_ids, save_processed_ids,
+    build_filter_query, create_gmail_filter,
 )
+from organize_gmail.analysis import (
+    fetch_all_messages, aggregate_domains, chunk_domains,
+    build_categorization_prompt, call_llm, get_llm_client,
+    categorize_domains, consolidate_categories, generate_rules,
+)
+from organize_gmail.operations import (
+    run_bulk_cleanup, run_filter_setup, run_relabel,
+)
+from organize_gmail.cli import main
 
 
 class TestMatchMessage:
@@ -178,7 +164,7 @@ class TestMatchMessage:
 
     def test_rules_constant_is_defined(self):
         """Verify RULES is a non-empty list."""
-        from organize_gmail import RULES
+        from organize_gmail.config import RULES
 
         assert isinstance(RULES, list)
         assert len(RULES) > 0
