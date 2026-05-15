@@ -85,6 +85,82 @@ def match_message(sender_domain, subject, rules):
     return None
 
 
+class RegexMatcher:
+    """Matcher using regex-based keyword and domain matching."""
+
+    def __init__(self, rules):
+        self.rules = rules
+
+    def match(self, sender_domain, subject):
+        return match_message(sender_domain, subject, self.rules)
+
+
+class EmbeddingMatcher:
+    """Matcher using local sentence embeddings and cosine similarity.
+
+    Requires sentence-transformers: pip install sentence-transformers
+    Default model: all-MiniLM-L6-v2 (~80MB, fast, good quality)
+    Alternative: BAAI/bge-small-en (~130MB, slightly better for semantic search)
+    """
+
+    def __init__(self, rules, model_name="all-MiniLM-L6-v2", threshold=0.4):
+        try:
+            from sentence_transformers import SentenceTransformer
+            import numpy as np
+        except ImportError as e:
+            raise ImportError(
+                "sentence-transformers is required for embedding matching. "
+                "Install it: pip install sentence-transformers"
+            ) from e
+
+        self.rules = rules
+        self.threshold = threshold
+        self._np = np
+
+        print(f"Loading embedding model: {model_name}...")
+        self.model = SentenceTransformer(model_name)
+
+        # Build reference texts for each category
+        self.reference_texts = []
+        self.labels = []
+        for rule in rules:
+            self.labels.append(rule["label"])
+            parts = [f"Category: {rule['label']}"]
+            if rule.get("domains"):
+                parts.append(f"from {', '.join(rule['domains'])}")
+            if rule.get("subject_keywords"):
+                parts.append(f"about {', '.join(rule['subject_keywords'])}")
+            self.reference_texts.append(". ".join(parts))
+
+        # Pre-compute and normalize category embeddings
+        self.category_embeddings = self.model.encode(
+            self.reference_texts, convert_to_numpy=True, show_progress_bar=False
+        )
+        norms = np.linalg.norm(self.category_embeddings, axis=1, keepdims=True)
+        self.category_embeddings = self.category_embeddings / norms
+
+    def match(self, sender_domain, subject):
+        """Embed email and return closest category above threshold, or None."""
+        email_text = f"From {sender_domain}: {subject}"
+        email_embedding = self.model.encode(
+            [email_text], convert_to_numpy=True, show_progress_bar=False
+        )
+        email_embedding = email_embedding / self._np.linalg.norm(
+            email_embedding, axis=1, keepdims=True
+        )
+
+        # Cosine similarity via dot product of normalized vectors
+        similarities = self._np.dot(self.category_embeddings, email_embedding.T).flatten()
+
+        best_idx = int(self._np.argmax(similarities))
+        best_score = float(similarities[best_idx])
+
+        if best_score < self.threshold:
+            return None
+
+        return self.labels[best_idx]
+
+
 # ============ MESSAGE PARSING ============
 
 
@@ -240,8 +316,11 @@ def _get_label_map(service):
     return {l["name"]: l["id"] for l in labels}, {l["id"]: l["name"] for l in labels}
 
 
-def run_relabel(service, rules, dry_run=False):
+def run_relabel(service, rules, dry_run=False, matcher=None):
     """Re-evaluate already-labeled emails and fix mismatched labels."""
+    if matcher is None:
+        matcher = RegexMatcher(rules)
+
     name_to_id, id_to_name = _get_label_map(service)
 
     managed = {rule["label"] for rule in rules}
@@ -294,7 +373,7 @@ def run_relabel(service, rules, dry_run=False):
             sender_domain = extract_sender_domain(headers)
             subject = extract_subject(headers)
 
-            new_label = match_message(sender_domain, subject, rules)
+            new_label = matcher.match(sender_domain, subject)
             if new_label is None:
                 new_label = DEFAULT_LABEL
 
@@ -319,8 +398,11 @@ def run_relabel(service, rules, dry_run=False):
     print(f"\nDone! Checked {checked} labeled emails, fixed {fixed}.")
 
 
-def run_bulk_cleanup(service, rules, state_path, dry_run=False):
+def run_bulk_cleanup(service, rules, state_path, dry_run=False, matcher=None):
     """Orchestrate bulk labeling of unlabeled emails."""
+    if matcher is None:
+        matcher = RegexMatcher(rules)
+
     processed_ids = load_processed_ids(state_path)
     label_ids = {}
 
@@ -366,7 +448,7 @@ def run_bulk_cleanup(service, rules, state_path, dry_run=False):
             sender_domain = extract_sender_domain(headers)
             subject = extract_subject(headers)
 
-            label_name = match_message(sender_domain, subject, rules)
+            label_name = matcher.match(sender_domain, subject)
             if label_name is None:
                 label_name = DEFAULT_LABEL
 
@@ -805,6 +887,23 @@ def main():
         default="processed_state.json",
         help="Path to state file",
     )
+    parser.add_argument(
+        "--method",
+        choices=["regex", "embedding"],
+        default="regex",
+        help="Matching method: regex (default, fast, keyword-based) or embedding (semantic similarity using local models)",
+    )
+    parser.add_argument(
+        "--embedding-model",
+        default="all-MiniLM-L6-v2",
+        help="Sentence-transformers model for embedding method (default: all-MiniLM-L6-v2). Try BAAI/bge-small-en for better accuracy.",
+    )
+    parser.add_argument(
+        "--embedding-threshold",
+        type=float,
+        default=0.4,
+        help="Minimum cosine similarity for embedding matching (default: 0.4). Lower = more lenient, higher = stricter.",
+    )
 
     args = parser.parse_args()
 
@@ -822,23 +921,29 @@ def main():
     else:
         rules = RULES
 
+    # Create matcher based on --method
+    matcher = None
+    if args.method == "embedding":
+        matcher = EmbeddingMatcher(rules, model_name=args.embedding_model, threshold=args.embedding_threshold)
+        print(f"Using embedding matcher (model={args.embedding_model}, threshold={args.embedding_threshold})")
+
     if args.analyze:
         rules = analyze_emails(service, args.sample)
         print("\nApply these rules? (y/n): ", end="")
         response = input().strip().lower()
         if response == "y":
-            run_bulk_cleanup(service, rules, args.state, dry_run=args.dry_run)
+            run_bulk_cleanup(service, rules, args.state, dry_run=args.dry_run, matcher=matcher)
             run_filter_setup(service, rules)
         else:
             print("Rules saved but not applied. Review generated_rules.json")
         return
 
     if args.relabel:
-        run_relabel(service, rules, dry_run=args.dry_run)
+        run_relabel(service, rules, dry_run=args.dry_run, matcher=matcher)
 
     if args.cleanup:
         run_bulk_cleanup(
-            service, rules, args.state, dry_run=args.dry_run
+            service, rules, args.state, dry_run=args.dry_run, matcher=matcher
         )
 
     if args.setup_filters:

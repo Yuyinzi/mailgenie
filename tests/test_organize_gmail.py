@@ -9,6 +9,8 @@ from organize_gmail import (
     RULES,
     DEFAULT_LABEL,
     match_message,
+    RegexMatcher,
+    EmbeddingMatcher,
     extract_sender_domain,
     extract_subject,
     authenticate,
@@ -185,6 +187,207 @@ class TestMatchMessage:
             assert "domains" in rule
             assert "subject_keywords" in rule
             assert "match_mode" in rule
+
+
+class TestRegexMatcher:
+    """Tests for the regex matcher wrapper."""
+
+    def test_matches_domain(self):
+        rules = [
+            {
+                "label": "Receipts",
+                "domains": ["amazon.com"],
+                "subject_keywords": [],
+                "match_mode": "any",
+            }
+        ]
+        matcher = RegexMatcher(rules)
+        assert matcher.match("amazon.com", "order") == "Receipts"
+
+    def test_returns_none_for_no_match(self):
+        rules = [
+            {
+                "label": "Receipts",
+                "domains": ["amazon.com"],
+                "subject_keywords": [],
+                "match_mode": "any",
+            }
+        ]
+        matcher = RegexMatcher(rules)
+        assert matcher.match("unknown.com", "order") is None
+
+
+class MockArray:
+    """Minimal mock for numpy array operations used by EmbeddingMatcher."""
+
+    def __init__(self, data):
+        self._data = data
+        self.shape = (len(data), len(data[0]) if data else 0)
+
+    def __truediv__(self, other):
+        return MockArray([[v / other._data[0][0] for v in row] for row in self._data])
+
+    @property
+    def T(self):
+        cols = len(self._data[0]) if self._data else 0
+        return MockArray([[self._data[r][c] for r in range(len(self._data))] for c in range(cols)])
+
+    def flatten(self):
+        return [v for row in self._data for v in row]
+
+
+class TestEmbeddingMatcher:
+    """Tests for the embedding-based semantic matcher."""
+
+    def _make_mock_np(self):
+        """Create a minimal mock numpy module."""
+        mock_np = Mock()
+
+        def mock_norm(arr, axis=None, keepdims=False):
+            # Simple L2 norm per row
+            norms = []
+            for row in arr._data:
+                val = sum(v * v for v in row) ** 0.5
+                norms.append([val])
+            return MockArray(norms)
+
+        def mock_dot(a, b_T):
+            # a is MockArray (categories x dims), b_T is the transposed result (dims x emails)
+            b_data = b_T._data
+            result = []
+            for row in a._data:
+                total = sum(row[i] * b_data[i][0] for i in range(len(row)))
+                result.append([total])
+            return MockArray(result)
+
+        def mock_argmax(arr):
+            flat = arr.flatten() if hasattr(arr, 'flatten') else arr
+            return flat.index(max(flat))
+
+        mock_np.linalg.norm = mock_norm
+        mock_np.dot = mock_dot
+        mock_np.argmax = mock_argmax
+        return mock_np
+
+    def _make_mock_st(self, encode_responses=None):
+        """Create mock sentence_transformers module."""
+        if encode_responses is None:
+            encode_responses = []
+        call_idx = [0]
+
+        mock_model = Mock()
+
+        def mock_encode(texts, **kwargs):
+            idx = call_idx[0]
+            call_idx[0] += 1
+            if idx < len(encode_responses):
+                return MockArray(encode_responses[idx])
+            return MockArray([[1.0, 0.0]])
+
+        mock_model.encode = mock_encode
+        mock_st = Mock(return_value=mock_model)
+
+        mock_sentence_transformers = Mock()
+        mock_sentence_transformers.SentenceTransformer = mock_st
+        return mock_sentence_transformers, mock_model
+
+    def test_raises_without_sentence_transformers(self):
+        """EmbeddingMatcher raises ImportError if library not installed."""
+        import sys
+
+        rules = [
+            {"label": "Receipts", "domains": ["amazon.com"], "subject_keywords": ["invoice"], "match_mode": "any"}
+        ]
+
+        with patch.dict(sys.modules, {"sentence_transformers": None}, clear=False):
+            with pytest.raises(ImportError) as exc_info:
+                EmbeddingMatcher(rules)
+
+            assert "sentence-transformers" in str(exc_info.value).lower()
+
+    def test_matches_based_on_similarity(self):
+        """Email embedding closer to Receipts category returns Receipts."""
+        import sys
+
+        # Category embeddings: Receipts=[1,0,0], Newsletters=[0,1,0]
+        # Email embedding: [0.9, 0.1, 0]  -> closer to Receipts
+        mock_st_module, _ = self._make_mock_st([
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],  # categories
+            [[0.9, 0.1, 0.0]],                      # email
+        ])
+        mock_np = self._make_mock_np()
+
+        with patch.dict(sys.modules, {
+            "sentence_transformers": mock_st_module,
+            "numpy": mock_np,
+        }):
+            rules = [
+                {"label": "Receipts", "domains": ["amazon.com"], "subject_keywords": ["invoice"], "match_mode": "any"},
+                {"label": "Newsletters", "domains": ["substack.com"], "subject_keywords": ["digest"], "match_mode": "any"},
+            ]
+
+            matcher = EmbeddingMatcher(rules, model_name="test-model", threshold=0.1)
+            result = matcher.match("amazon.com", "Your invoice")
+            assert result == "Receipts"
+
+            mock_st_module.SentenceTransformer.assert_called_once_with("test-model")
+
+    def test_returns_none_below_threshold(self):
+        """If similarity is below threshold, return None."""
+        import sys
+
+        # Category: [1, 0], Email: [0, 1] (orthogonal, similarity ~0)
+        mock_st_module, _ = self._make_mock_st([
+            [[1.0, 0.0]],  # category
+            [[0.0, 1.0]],  # email (orthogonal)
+        ])
+        mock_np = self._make_mock_np()
+
+        with patch.dict(sys.modules, {
+            "sentence_transformers": mock_st_module,
+            "numpy": mock_np,
+        }):
+            rules = [
+                {"label": "Receipts", "domains": ["amazon.com"], "subject_keywords": ["invoice"], "match_mode": "any"},
+            ]
+
+            matcher = EmbeddingMatcher(rules, threshold=0.9)
+            result = matcher.match("unknown.com", "random subject")
+            assert result is None
+
+    def test_builds_reference_texts(self):
+        """Reference texts include category name, domains, and keywords."""
+        import sys
+
+        captured_texts = []
+
+        mock_model = Mock()
+
+        def capture_encode(texts, **kwargs):
+            captured_texts.extend(texts if isinstance(texts, list) else [texts])
+            n = len(texts) if isinstance(texts, list) else 1
+            return MockArray([[1.0, 0.0]] * n)
+
+        mock_model.encode = capture_encode
+        mock_st_module = Mock()
+        mock_st_module.SentenceTransformer = Mock(return_value=mock_model)
+        mock_np = self._make_mock_np()
+
+        with patch.dict(sys.modules, {
+            "sentence_transformers": mock_st_module,
+            "numpy": mock_np,
+        }):
+            rules = [
+                {"label": "Receipts", "domains": ["amazon.com", "stripe.com"], "subject_keywords": ["invoice", "receipt"], "match_mode": "any"},
+            ]
+
+            EmbeddingMatcher(rules)
+
+            assert len(captured_texts) == 1
+            ref_text = captured_texts[0]
+            assert "Receipts" in ref_text
+            assert "amazon.com" in ref_text
+            assert "invoice" in ref_text
 
 
 class TestExtractSenderDomain:
@@ -873,7 +1076,7 @@ class TestMain:
 
         mock_auth.assert_called_once_with("credentials.json", "token.json")
         mock_cleanup.assert_called_once_with(
-            mock_service, RULES, "processed_state.json", dry_run=False
+            mock_service, RULES, "processed_state.json", dry_run=False, matcher=None
         )
         mock_filter_setup.assert_not_called()
 
@@ -924,7 +1127,7 @@ class TestMain:
             main()
 
         mock_cleanup.assert_called_once_with(
-            mock_service, RULES, "processed_state.json", dry_run=True
+            mock_service, RULES, "processed_state.json", dry_run=True, matcher=None
         )
 
     @patch("organize_gmail.authenticate")
@@ -959,7 +1162,7 @@ class TestMain:
 
         mock_auth.assert_called_once_with("/path/creds.json", "/path/token.json")
         mock_cleanup.assert_called_once_with(
-            mock_service, RULES, "/path/state.json", dry_run=False
+            mock_service, RULES, "/path/state.json", dry_run=False, matcher=None
         )
 
 

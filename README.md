@@ -7,6 +7,7 @@ A Python script that organizes your Gmail inbox by automatically labeling emails
 - **Bulk cleanup** — Labels all unlabeled emails in your inbox based on rules
 - **LLM-powered analysis** (`--analyze`) — Automatically discovers categories by analyzing your email history
 - **Native Gmail filters** — Creates filters so future emails are auto-organized
+- **Embedding-based matching** (`--method embedding`) — Uses local sentence-transformer models for semantic similarity instead of regex
 - **Re-runnable** — Tracks processed emails so re-runs only handle new messages
 - **Dry-run mode** — Preview what would happen without making changes
 - **Never deletes emails** — Only adds labels, never removes or deletes anything
@@ -97,6 +98,33 @@ python organize_gmail.py --cleanup
 
 Labels all unlabeled inbox emails using the hardcoded rules (Receipts, Newsletters, Social, Promotions). Unmatched emails get a "General" label.
 
+### Use semantic embedding matching (instead of regex)
+
+By default, the script uses regex keyword matching. For better accuracy with semantic understanding (e.g., "invoice" and "receipt" are treated as similar), use local embedding models:
+
+```bash
+# Install sentence-transformers first (one-time)
+pip install sentence-transformers
+
+# Use embedding matching with default model (all-MiniLM-L6-v2, ~80MB)
+python organize_gmail.py --cleanup --method embedding
+
+# Use a different model
+python organize_gmail.py --cleanup --method embedding --embedding-model BAAI/bge-small-en
+
+# Adjust similarity threshold (default 0.4). Lower = more lenient, higher = stricter.
+python organize_gmail.py --cleanup --method embedding --embedding-threshold 0.5
+```
+
+**How it works:** The script embeds each email's `sender_domain + subject` and compares it to pre-computed embeddings for each category. The email is assigned to the closest category if the similarity exceeds the threshold. Otherwise it gets the "General" label.
+
+**Recommended models:**
+- `all-MiniLM-L6-v2` — Fast, small (~80MB), good quality (default)
+- `BAAI/bge-small-en` — Slightly better for semantic search (~130MB)
+- `all-mpnet-base-v2` — Higher quality but larger (~420MB)
+
+Models are downloaded automatically on first use and cached locally.
+
 ### Create Gmail filters for future emails
 
 ```bash
@@ -131,6 +159,10 @@ python organize_gmail.py --cleanup --rules-file generated_rules.json
 --sample N             Max emails to analyze (default: 1000)
 --rules-file PATH      Load rules from JSON file instead of hardcoded RULES
                        (e.g., generated_rules.json from a previous --analyze run)
+--method METHOD        Matching method: regex (default) or embedding
+--embedding-model      Sentence-transformers model for embedding method
+                       (default: all-MiniLM-L6-v2)
+--embedding-threshold  Minimum cosine similarity for embedding (default: 0.4)
 --dry-run              Preview without making changes
 --credentials PATH     Path to credentials.json (default: credentials.json)
 --token PATH           Path to token.json (default: token.json)
@@ -216,6 +248,10 @@ This is much more accurate than hardcoded rules because it discovers categories 
 - Your `token.json` is malformed (likely from an interrupted first run)
 - The script will auto-delete it and start fresh on the next run
 
+**"sentence-transformers is required for embedding matching"**
+- Install it: `pip install sentence-transformers`
+- This is only needed if you use `--method embedding`. Regex mode works without it.
+
 **OAuth consent screen appears every time**
 - Check that `token.json` exists in the project directory
 - Ensure the file has write permissions
@@ -223,6 +259,10 @@ This is much more accurate than hardcoded rules because it discovers categories 
 **Rate limit errors**
 - The script adds delays between API calls (0.1s for labeling, 0.5s for filters)
 - For very large inboxes, reduce `--sample` or run in multiple sessions
+
+**Embedding model download is slow on first run**
+- Models download once and are cached in `~/.cache/torch/sentence_transformers/`
+- `all-MiniLM-L6-v2` is ~80MB, `BAAI/bge-small-en` is ~130MB
 
 ## Development
 
