@@ -56,23 +56,48 @@ def authenticate(credentials_path, token_path):
         try:
             creds = Credentials.from_authorized_user_file(token_path, SCOPES)
         except ValueError:
-            # token.json exists but is malformed (e.g., interrupted first run)
-            # Delete it and fall through to OAuth flow
             os.remove(token_path)
             creds = None
 
+    # If token has no refresh_token, it can never auto-refresh. Force re-auth.
+    if creds and not creds.refresh_token:
+        print("Token missing refresh_token — re-authenticating once to get one.\n"
+              "  (After this, future runs will auto-refresh silently.)")
+        os.remove(token_path)
+        creds = None
+
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
-            creds.refresh(Request())
-        else:
+            try:
+                creds.refresh(Request())
+                print("Token auto-refreshed.")
+            except Exception as e:
+                print(f"Token refresh failed ({e}), re-authenticating...")
+                creds = None
+        if not creds or not creds.valid:
             flow = InstalledAppFlow.from_client_secrets_file(
                 credentials_path, SCOPES
             )
-            creds = flow.run_local_server(port=0)
+            creds = flow.run_local_server(
+                port=0,
+                access_type="offline",
+                prompt="consent",
+            )
 
-        with open(token_path, "w") as token:
-            token.write(creds.to_json())
+        data = creds.to_json()
+        temp_path = token_path + ".tmp"
+        with open(temp_path, "w") as f:
+            f.write(data)
+        os.replace(temp_path, token_path)
         os.chmod(token_path, 0o600)
+
+        # Verify save
+        if os.path.getsize(token_path) == 0:
+            raise RuntimeError(f"Failed to save token to {token_path} (file is empty)")
+        if "refresh_token" not in data.lower():
+            print("Warning: no refresh_token in saved token. Re-auth may be needed next run.")
+        else:
+            print(f"Token saved to {os.path.abspath(token_path)}")
 
     return build("gmail", "v1", credentials=creds)
 
@@ -160,6 +185,35 @@ def _get_label_map(service):
     results = service.users().labels().list(userId="me").execute()
     labels = results.get("labels", [])
     return {l["name"]: l["id"] for l in labels}, {l["id"]: l["name"] for l in labels}
+
+
+# ============ MESSAGE DELETION ============
+
+
+def trash_message(service, msg_id):
+    """Move a message to trash (recoverable for 30 days)."""
+    service.users().messages().trash(userId="me", id=msg_id).execute()
+
+
+# ============ MESSAGE QUERIES ============
+
+
+def fetch_messages_by_sender(service, sender, max_results=100, page_token=None):
+    """Fetch messages from a specific sender (domain or email address)."""
+    results = (
+        service.users()
+        .messages()
+        .list(
+            userId="me",
+            q=f"from:{sender}",
+            pageToken=page_token,
+            maxResults=max_results,
+        )
+        .execute()
+    )
+    messages = results.get("messages", [])
+    next_page_token = results.get("nextPageToken")
+    return messages, next_page_token
 
 
 # ============ FILTER CREATION ============

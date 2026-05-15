@@ -8,7 +8,7 @@ from organize_gmail.config import RULES
 from organize_gmail.matching import EmbeddingMatcher
 from organize_gmail.gmail import authenticate
 from organize_gmail.analysis import analyze_emails
-from organize_gmail.operations import run_bulk_cleanup, run_relabel, run_filter_setup
+from organize_gmail.operations import run_bulk_cleanup, run_relabel, run_filter_setup, run_count_by_sender, run_delete_by_sender
 
 
 def main():
@@ -33,8 +33,8 @@ def main():
     parser.add_argument(
         "--sample",
         type=int,
-        default=1000,
-        help="Max emails to analyze (default: 1000)",
+        default=0,
+        help="Max emails to process (default: 0 = all). Used by --count, --delete-sender, and --analyze (where default is 1000 if not set).",
     )
     parser.add_argument(
         "--rules-file",
@@ -76,10 +76,22 @@ def main():
         default=0.4,
         help="Minimum cosine similarity for embedding matching (default: 0.4). Lower = more lenient, higher = stricter.",
     )
+    parser.add_argument(
+        "--count",
+        action="store_true",
+        help="Count emails grouped by sender domain",
+    )
+    parser.add_argument(
+        "--delete-sender",
+        type=str,
+        default=None,
+        help="Trash all emails from the given sender domain or email address (requires confirmation)",
+    )
 
     args = parser.parse_args()
 
-    if not args.cleanup and not args.setup_filters and not args.analyze and not args.relabel:
+    if not args.cleanup and not args.setup_filters and not args.analyze \
+       and not args.relabel and not args.count and not args.delete_sender:
         parser.print_help()
         sys.exit(1)
 
@@ -100,7 +112,7 @@ def main():
         print(f"Using embedding matcher (model={args.embedding_model}, threshold={args.embedding_threshold})")
 
     if args.analyze:
-        rules = analyze_emails(service, args.sample)
+        rules = analyze_emails(service, args.sample or 1000)
         print("\nApply these rules? (y/n): ", end="")
         response = input().strip().lower()
         if response == "y":
@@ -120,3 +132,10 @@ def main():
 
     if args.setup_filters:
         run_filter_setup(service, rules)
+
+    if args.count:
+        run_count_by_sender(service, max_results=args.sample, top_n=None)
+
+    if args.delete_sender:
+        run_delete_by_sender(service, args.delete_sender, dry_run=args.dry_run,
+                             max_results=args.sample)

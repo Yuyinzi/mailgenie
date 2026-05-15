@@ -8,9 +8,10 @@ A Python script that organizes your Gmail inbox by automatically labeling emails
 - **LLM-powered analysis** (`--analyze`) — Automatically discovers categories by analyzing your email history
 - **Native Gmail filters** — Creates filters so future emails are auto-organized
 - **Embedding-based matching** (`--method embedding`) — Uses local sentence-transformer models for semantic similarity instead of regex
+- **Sender counting** (`--count`) — Shows who sends you the most email, grouped by domain
+- **Sender deletion** (`--delete-sender`) — Trashes all emails from a given sender (with confirmation)
 - **Re-runnable** — Tracks processed emails so re-runs only handle new messages
 - **Dry-run mode** — Preview what would happen without making changes
-- **Never deletes emails** — Only adds labels, never removes or deletes anything
 
 ## Installation
 
@@ -150,19 +151,50 @@ python organize_gmail.py --setup-filters --rules-file generated_rules.json
 python organize_gmail.py --cleanup --rules-file generated_rules.json
 ```
 
+### Count emails by sender
+
+```bash
+# See who sends you the most email
+python organize_gmail.py --count
+
+# Analyze more emails (default: 1000)
+python organize_gmail.py --count --sample 5000
+```
+
+This fetches your most recent emails and prints a sorted table showing the sender domain and count.
+
+### Delete all emails from a sender
+
+```bash
+# Preview first (always recommended)
+python organize_gmail.py --delete-sender spammer.com --dry-run
+
+# Trash all emails from a sender (interactive confirmation required)
+python organize_gmail.py --delete-sender spammer.com
+
+# Limit how many to delete
+python organize_gmail.py --delete-sender spammer.com --sample 100
+```
+
+Emails are moved to Trash (recoverable for 30 days), not permanently deleted.
+
 ### All CLI options
 
 ```
 --cleanup              Run bulk cleanup
 --setup-filters        Create Gmail filters
 --analyze              Analyze emails and discover categories using LLM
---sample N             Max emails to analyze (default: 1000)
+--sample N             Max emails to process (default: 0 = all).
+                       --analyze uses 1000 if --sample is not set.
 --rules-file PATH      Load rules from JSON file instead of hardcoded RULES
                        (e.g., generated_rules.json from a previous --analyze run)
 --method METHOD        Matching method: regex (default) or embedding
 --embedding-model      Sentence-transformers model for embedding method
                        (default: all-MiniLM-L6-v2)
 --embedding-threshold  Minimum cosine similarity for embedding (default: 0.4)
+--count                Count emails grouped by sender domain
+--delete-sender DOMAIN Trash all emails from the given sender domain or email
+                       address (requires interactive confirmation)
 --dry-run              Preview without making changes
 --credentials PATH     Path to credentials.json (default: credentials.json)
 --token PATH           Path to token.json (default: token.json)
@@ -211,12 +243,12 @@ This is much more accurate than hardcoded rules because it discovers categories 
 
 ## Safety
 
-- **Never deletes emails** — only adds labels
-- **Never modifies email content** — only changes labels
+- **`--delete-sender` moves to Trash** — not permanently deleted, recoverable for 30 days
+- **All other operations only add labels** — never modify email content or remove emails
 - **Never archives emails** — labeled emails stay in the inbox
 - **Dry-run mode** available to preview changes
 - Uses OAuth scopes:
-  - `gmail.modify` — for reading and labeling emails (the code only labels, never deletes)
+  - `gmail.modify` — for reading, labeling, and trashing emails
   - `gmail.settings.basic` — for creating Gmail filters
 - `.env` file is gitignored to prevent committing your API key
 - `token.json` has restricted file permissions (`0o600`)
@@ -251,6 +283,14 @@ This is much more accurate than hardcoded rules because it discovers categories 
 **"sentence-transformers is required for embedding matching"**
 - Install it: `pip install sentence-transformers`
 - This is only needed if you use `--method embedding`. Regex mode works without it.
+
+**"Cannot install sentence-transformers" / "No matching distribution found for torch"**
+- This happens on **Intel Macs (x86_64) running Python 3.13+**. PyTorch (required by sentence-transformers) no longer provides prebuilt wheels for macOS Intel.
+- **Options:**
+  1. Use Python 3.12 instead (create a new venv with `python3.12 -m venv venv`)
+  2. Use an Apple Silicon Mac (M1/M2/M3)
+  3. Use regex mode instead (`--method regex`, the default) — it doesn't need sentence-transformers
+  4. Install PyTorch from conda: `conda install pytorch` then `pip install sentence-transformers`
 
 **OAuth consent screen appears every time**
 - Check that `token.json` exists in the project directory

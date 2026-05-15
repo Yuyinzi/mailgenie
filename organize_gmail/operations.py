@@ -4,6 +4,8 @@ import time
 
 from organize_gmail.config import DEFAULT_LABEL
 from organize_gmail.matching import RegexMatcher
+from collections import Counter
+
 from organize_gmail.gmail import (
     extract_sender_domain,
     extract_subject,
@@ -14,7 +16,10 @@ from organize_gmail.gmail import (
     save_processed_ids,
     _get_label_map,
     create_gmail_filter,
+    trash_message,
+    fetch_messages_by_sender,
 )
+from organize_gmail.analysis import fetch_all_messages
 
 
 # ============ BULK CLEANUP ============
@@ -201,3 +206,222 @@ def run_filter_setup(service, rules):
         time.sleep(0.5)  # Rate limiting
 
     print(f"\nFilter setup complete: {created} created, {failed} failed")
+
+
+# ============ SENDER COUNTING ============
+
+
+# Known second-level domains under compound TLDs (e.g., .co.uk, .com.au)
+_KNOWN_SLDS = {"co", "com", "org", "net", "ac", "gov", "edu", "ne", "or", "go",
+               "asn", "id", "sch", "me"}
+
+
+def _rollup_domain(domain):
+    """Strip mail subdomains to the registered domain.
+
+    mail.glassdoor.com -> glassdoor.com
+    alerts.mail.glassdoor.com -> glassdoor.com
+    mail.example.co.uk -> example.co.uk  (preserves compound TLDs)
+    """
+    parts = domain.split(".")
+    if len(parts) <= 2:
+        return domain
+    # If the second-level is a known SLD (e.g., 'co' in .co.uk), keep 3 parts
+    if parts[-2] in _KNOWN_SLDS:
+        return ".".join(parts[-3:])
+    # Otherwise keep 2 parts (registered domain)
+    return ".".join(parts[-2:])
+
+
+def _batch_execute_with_retry(batch, max_retries=5):
+    """Execute a batch request with exponential backoff on rate limit errors."""
+    for attempt in range(max_retries):
+        try:
+            batch.execute()
+            return
+        except Exception as e:
+            if "rateLimitExceeded" in str(e) or "Quota exceeded" in str(e):
+                wait = (2 ** attempt) * 2
+                print(f"  Rate limited, retrying in {wait}s...")
+                time.sleep(wait)
+                continue
+            raise
+    # Last attempt — let it raise
+    batch.execute()
+
+
+def run_count_by_sender(service, max_results=0, top_n=None):
+    """Count emails per sender domain and return sorted totals."""
+    target = max_results if max_results else "all"
+    print(f"Counting emails by sender (max: {target})...")
+
+    # Get total estimate for progress
+    estimate = service.users().messages().list(
+        userId="me", q="", maxResults=1, fields="resultSizeEstimate"
+    ).execute()
+    total = min(estimate.get("resultSizeEstimate", 0), max_results) if max_results \
+        else estimate.get("resultSizeEstimate", 0)
+    if total:
+        print(f"  ~{total} emails to analyze\n")
+
+    counts = Counter()
+    page_token = None
+    fetched = 0
+
+    while True:
+        batch_size = min(100, max_results - fetched) if max_results else 100
+        messages, page_token = fetch_all_messages(
+            service, max_results=batch_size, page_token=page_token
+        )
+        if not messages:
+            break
+
+        # Fetch all headers in a single batch API call
+        batch = service.new_batch_http_request()
+        results = {}
+
+        def make_callback(msg_id):
+            def callback(request_id, response, exception):
+                if exception is None:
+                    results[msg_id] = response
+            return callback
+
+        for msg_ref in messages:
+            batch.add(
+                service.users().messages().get(
+                    userId="me",
+                    id=msg_ref["id"],
+                    format="metadata",
+                    metadataHeaders=["From"],
+                ),
+                callback=make_callback(msg_ref["id"]),
+            )
+
+        _batch_execute_with_retry(batch)
+
+        for msg_id, msg in results.items():
+            headers = msg.get("payload", {}).get("headers", [])
+            sender = extract_sender_domain(headers)
+            if sender:
+                counts[_rollup_domain(sender)] += 1
+
+        fetched += len(messages)
+        if total:
+            pct = fetched * 100 // total
+            print(f"  {pct}% — {fetched}/{total} emails")
+        else:
+            print(f"  Analyzed {fetched} emails...")
+
+        if max_results and fetched >= max_results:
+            break
+        if not page_token:
+            break
+
+    sorted_counts = counts.most_common(top_n)
+
+    print(f"\nSender counts ({fetched} emails analyzed):")
+    print(f"{'Count':>6}  Sender")
+    print(f"{'------':>6}  ------")
+    for sender, count in sorted_counts:
+        print(f"{count:>6}  {sender}")
+
+    return sorted_counts
+
+
+# ============ SENDER DELETION ============
+
+
+def run_delete_by_sender(service, sender, dry_run=False, max_results=500):
+    """Trash all emails from a specific sender domain or email address.
+
+    Requires interactive confirmation (y/N) before proceeding.
+    Trashed messages are recoverable from Gmail's Trash for 30 days.
+    """
+    print(f"\nFinding emails from: {sender}")
+
+    # Count first
+    to_trash = []
+    page_token = None
+    while True:
+        batch_size = min(100, max_results - len(to_trash)) if max_results else 100
+        messages, page_token = fetch_messages_by_sender(
+            service, sender, page_token=page_token, max_results=batch_size
+        )
+        if not messages:
+            break
+        to_trash.extend(messages)
+        if max_results and len(to_trash) >= max_results:
+            break
+        if not page_token:
+            break
+
+    if not to_trash:
+        print("No emails found.")
+        return
+
+    print(f"Found {len(to_trash)} emails from {sender}.")
+
+    if dry_run:
+        print(f"DRY RUN — would trash {len(to_trash)} emails from {sender}.")
+        print("Run without --dry-run to proceed.")
+        return
+
+    print(f"Move {len(to_trash)} emails to Trash? (y/N): ", end="")
+    response = input().strip().lower()
+    if response != "y":
+        print("Cancelled.")
+        return
+
+    trashed = 0
+    pending = [m["id"] for m in to_trash]
+    total = len(pending)
+
+    for retry_round in range(5):
+        if not pending:
+            break
+
+        if retry_round > 0:
+            wait = 2 ** retry_round
+            time.sleep(wait)
+
+        failed = []
+        batch_count = 0
+
+        # Batch size 30 = 150 quota units, safely under the 250/sec limit
+        for i in range(0, len(pending), 30):
+            chunk = pending[i:i + 30]
+            batch = service.new_batch_http_request()
+
+            for msg_id in chunk:
+                def make_callback(mid):
+                    def callback(request_id, response, exception):
+                        nonlocal trashed, failed
+                        if exception is None:
+                            trashed += 1
+                        else:
+                            failed.append(mid)
+                    return callback
+
+                batch.add(
+                    service.users().messages().trash(
+                        userId="me", id=msg_id
+                    ),
+                    callback=make_callback(msg_id),
+                )
+
+            _batch_execute_with_retry(batch)
+            batch_count += 1
+            time.sleep(1)
+
+        pending = failed
+
+        if retry_round == 0:
+            label = "Trashed"
+        else:
+            label = f"Retry {retry_round}: trashed"
+        print(f"  {label} {trashed}/{total}"
+              + (f" ({len(pending)} to retry)" if pending else ""))
+
+    if pending:
+        print(f"  Gave up on {len(pending)} emails after 5 retries (rate limit)")
+    print(f"Trashed {trashed} emails from {sender}.")

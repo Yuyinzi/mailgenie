@@ -5,4 +5,6 @@ openai>=1.0.0
 python-dotenv>=1.0.0
 
 # Optional: only needed for --method embedding (semantic matching)
-sentence-transformers>=3.0.0
+# Note: requires PyTorch. On macOS Intel (x86_64) with Python 3.13+, you may
+# need Python 3.12 or an Apple Silicon Mac. See README troubleshooting.
+sentence-transformers

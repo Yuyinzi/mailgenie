@@ -11,6 +11,7 @@ from organize_gmail.gmail import (
     get_or_create_label, fetch_unlabeled_messages, apply_label,
     load_processed_ids, save_processed_ids,
     build_filter_query, create_gmail_filter,
+    trash_message, fetch_messages_by_sender,
 )
 from organize_gmail.analysis import (
     fetch_all_messages, aggregate_domains, chunk_domains,
@@ -19,6 +20,7 @@ from organize_gmail.analysis import (
 )
 from organize_gmail.operations import (
     run_bulk_cleanup, run_filter_setup, run_relabel,
+    run_count_by_sender, run_delete_by_sender, _rollup_domain,
 )
 from organize_gmail.cli import main
 
@@ -431,7 +433,7 @@ class TestAuthenticate:
     def test_load_existing_valid_token(
         self, mock_from_file, mock_exists, mock_build
     ):
-        """When token.json exists and is valid, load it directly."""
+        """When token.json exists, is valid, and has a refresh token, load it directly."""
 
         def exists_side_effect(path):
             return path in ("credentials.json", "token.json")
@@ -439,6 +441,7 @@ class TestAuthenticate:
         mock_exists.side_effect = exists_side_effect
         mock_creds = Mock()
         mock_creds.valid = True
+        mock_creds.refresh_token = "refresh_token_here"
         mock_from_file.return_value = mock_creds
         mock_build.return_value = Mock()
 
@@ -463,6 +466,7 @@ class TestAuthenticate:
 
         mock_flow = Mock()
         mock_creds = Mock()
+        mock_creds.to_json.return_value = '{"refresh_token": "x", "token": "y"}'
         mock_flow.run_local_server.return_value = mock_creds
         mock_build.return_value = Mock()
 
@@ -472,9 +476,13 @@ class TestAuthenticate:
         ):
             with patch("builtins.open", mock_open()):
                 with patch("organize_gmail.gmail.os.chmod"):
-                    result = authenticate("credentials.json", "token.json")
+                    with patch("organize_gmail.gmail.os.replace"):
+                        with patch("organize_gmail.gmail.os.path.getsize", return_value=100):
+                            result = authenticate("credentials.json", "token.json")
 
-        mock_flow.run_local_server.assert_called_once_with(port=0)
+        mock_flow.run_local_server.assert_called_once_with(
+            port=0, access_type="offline", prompt="consent"
+        )
         mock_build.assert_called_once_with("gmail", "v1", credentials=mock_creds)
         assert result is not None
 
@@ -509,6 +517,7 @@ class TestAuthenticate:
 
         mock_flow = Mock()
         mock_creds = Mock()
+        mock_creds.to_json.return_value = '{"refresh_token": "x", "token": "y"}'
         mock_flow.run_local_server.return_value = mock_creds
         mock_build.return_value = Mock()
 
@@ -519,10 +528,14 @@ class TestAuthenticate:
             ):
                 with patch("builtins.open", mock_open()):
                     with patch("organize_gmail.gmail.os.chmod"):
-                        result = authenticate("credentials.json", "token.json")
+                        with patch("organize_gmail.gmail.os.replace"):
+                            with patch("organize_gmail.gmail.os.path.getsize", return_value=100):
+                                result = authenticate("credentials.json", "token.json")
 
         mock_remove.assert_called_once_with("token.json")
-        mock_flow.run_local_server.assert_called_once_with(port=0)
+        mock_flow.run_local_server.assert_called_once_with(
+            port=0, access_type="offline", prompt="consent"
+        )
         mock_build.assert_called_once_with("gmail", "v1", credentials=mock_creds)
         assert result is not None
 
@@ -538,15 +551,60 @@ class TestAuthenticate:
         mock_creds.valid = False
         mock_creds.expired = True
         mock_creds.refresh_token = "refresh_token_here"
-        mock_creds.to_json.return_value = "{}"
+        mock_creds.to_json.return_value = '{"refresh_token": "x", "token": "y"}'
+
+        def refresh_side_effect(_):
+            mock_creds.valid = True
+
+        mock_creds.refresh.side_effect = refresh_side_effect
         mock_from_file.return_value = mock_creds
         mock_build.return_value = Mock()
 
         with patch("organize_gmail.gmail.Request"):
-            result = authenticate("credentials.json", "token.json")
+            with patch("builtins.open", mock_open()):
+                with patch("organize_gmail.gmail.os.chmod"):
+                    with patch("organize_gmail.gmail.os.replace"):
+                        with patch("organize_gmail.gmail.os.path.getsize", return_value=100):
+                            result = authenticate("credentials.json", "token.json")
 
         mock_creds.refresh.assert_called_once()
         mock_build.assert_called_once_with("gmail", "v1", credentials=mock_creds)
+
+    @patch("organize_gmail.gmail.build")
+    @patch("organize_gmail.gmail.os.path.exists")
+    @patch("organize_gmail.gmail.Credentials.from_authorized_user_file")
+    def test_token_without_refresh_token_forces_reauth(
+        self, mock_from_file, mock_exists, mock_build
+    ):
+        """Token without refresh_token is deleted and OAuth runs again."""
+        mock_exists.return_value = True
+        mock_creds = Mock()
+        mock_creds.valid = True
+        mock_creds.refresh_token = None  # missing!
+        mock_from_file.return_value = mock_creds
+
+        mock_flow = Mock()
+        mock_creds2 = Mock()
+        mock_creds2.to_json.return_value = '{"refresh_token": "x", "token": "y"}'
+        mock_flow.run_local_server.return_value = mock_creds2
+        mock_build.return_value = Mock()
+
+        with patch("organize_gmail.gmail.os.remove") as mock_remove:
+            with patch(
+                "organize_gmail.gmail.InstalledAppFlow.from_client_secrets_file",
+                return_value=mock_flow,
+            ):
+                with patch("builtins.open", mock_open()):
+                    with patch("organize_gmail.gmail.os.chmod"):
+                        with patch("organize_gmail.gmail.os.replace"):
+                            with patch("organize_gmail.gmail.os.path.getsize", return_value=100):
+                                result = authenticate("credentials.json", "token.json")
+
+        mock_remove.assert_called_once_with("token.json")
+        mock_flow.run_local_server.assert_called_once_with(
+            port=0, access_type="offline", prompt="consent"
+        )
+        assert result is not None
 
 
 class TestGetOrCreateLabel:
@@ -1546,3 +1604,331 @@ class TestRunRelabel:
             run_relabel(mock_service, rules, dry_run=True)
 
         mock_messages.modify.assert_not_called()
+
+
+class TestTrashMessage:
+    """Tests for trashing (soft-deleting) messages."""
+
+    def test_trashes_message(self):
+        mock_service = Mock()
+        mock_trash = Mock()
+        mock_trash.execute.return_value = {}
+        mock_messages = Mock()
+        mock_messages.trash.return_value = mock_trash
+        mock_users = Mock()
+        mock_users.messages.return_value = mock_messages
+        mock_service.users.return_value = mock_users
+
+        trash_message(mock_service, "msg123")
+
+        mock_messages.trash.assert_called_once_with(userId="me", id="msg123")
+
+
+class TestFetchMessagesBySender:
+    """Tests for fetching messages filtered by sender."""
+
+    def test_fetches_with_sender_query(self):
+        mock_service = Mock()
+        mock_list = Mock()
+        mock_list.execute.return_value = {
+            "messages": [{"id": "msg1"}, {"id": "msg2"}],
+            "nextPageToken": None,
+        }
+        mock_messages = Mock()
+        mock_messages.list.return_value = mock_list
+        mock_users = Mock()
+        mock_users.messages.return_value = mock_messages
+        mock_service.users.return_value = mock_users
+
+        messages, next_token = fetch_messages_by_sender(mock_service, "amazon.com", max_results=100)
+
+        assert len(messages) == 2
+        assert next_token is None
+        call_kwargs = mock_messages.list.call_args[1]
+        assert "from:amazon.com" in call_kwargs["q"]
+        assert call_kwargs["maxResults"] == 100
+
+    def test_returns_next_page_token(self):
+        mock_service = Mock()
+        mock_list = Mock()
+        mock_list.execute.return_value = {
+            "messages": [{"id": "msg1"}],
+            "nextPageToken": "token789",
+        }
+        mock_messages = Mock()
+        mock_messages.list.return_value = mock_list
+        mock_users = Mock()
+        mock_users.messages.return_value = mock_messages
+        mock_service.users.return_value = mock_users
+
+        messages, next_token = fetch_messages_by_sender(mock_service, "spam.com", page_token="token123")
+
+        assert next_token == "token789"
+        call_kwargs = mock_messages.list.call_args[1]
+        assert call_kwargs["pageToken"] == "token123"
+
+
+class TestRunCountBySender:
+    """Tests for counting emails grouped by sender."""
+
+    def _make_batch_mock(self, responses):
+        """Build a mock batch that calls callbacks with the given responses."""
+        mock_batch = Mock()
+        callbacks = []
+
+        def mock_add(request, callback):
+            callbacks.append(callback)
+
+        def mock_execute():
+            for i, cb in enumerate(callbacks):
+                cb(f"req_{i}", responses[i], None)
+
+        mock_batch.add = mock_add
+        mock_batch.execute = mock_execute
+        return mock_batch
+
+    def test_counts_by_domain_sorted(self):
+        mock_service = Mock()
+
+        mock_msg_list = Mock()
+        mock_msg_list.execute.return_value = {
+            "messages": [{"id": "msg1"}, {"id": "msg2"}, {"id": "msg3"}],
+            "nextPageToken": None,
+        }
+        mock_batch = self._make_batch_mock([
+            {"payload": {"headers": [{"name": "From", "value": "Amazon <orders@amazon.com>"}]}},
+            {"payload": {"headers": [{"name": "From", "value": "noreply@amazon.com"}]}},
+            {"payload": {"headers": [{"name": "From", "value": "info@substack.com"}]}},
+        ])
+        mock_service.new_batch_http_request.return_value = mock_batch
+
+        mock_messages = Mock()
+        mock_messages.list.return_value = mock_msg_list
+        mock_users = Mock()
+        mock_users.messages.return_value = mock_messages
+        mock_service.users.return_value = mock_users
+
+        with patch("organize_gmail.operations.time.sleep"):
+            counts = run_count_by_sender(mock_service, max_results=100)
+
+        assert counts[0] == ("amazon.com", 2)
+        assert counts[1] == ("substack.com", 1)
+
+    def test_respects_max_results(self):
+        mock_service = Mock()
+
+        mock_msg_list = Mock()
+        mock_msg_list.execute.return_value = {
+            "messages": [{"id": "msg1"}],
+            "nextPageToken": None,
+        }
+        mock_batch = self._make_batch_mock([
+            {"payload": {"headers": [{"name": "From", "value": "sender@test.com"}]}},
+        ])
+        mock_service.new_batch_http_request.return_value = mock_batch
+
+        mock_messages = Mock()
+        mock_messages.list.return_value = mock_msg_list
+        mock_users = Mock()
+        mock_users.messages.return_value = mock_messages
+        mock_service.users.return_value = mock_users
+
+        with patch("organize_gmail.operations.time.sleep"):
+            counts = run_count_by_sender(mock_service, max_results=2)
+
+        assert len(counts) == 1
+
+    def test_empty_inbox(self):
+        mock_service = Mock()
+        mock_msg_list = Mock()
+        mock_msg_list.execute.return_value = {
+            "messages": [],
+            "nextPageToken": None,
+        }
+        mock_messages = Mock()
+        mock_messages.list.return_value = mock_msg_list
+        mock_users = Mock()
+        mock_users.messages.return_value = mock_messages
+        mock_service.users.return_value = mock_users
+
+        with patch("organize_gmail.operations.time.sleep"):
+            counts = run_count_by_sender(mock_service, max_results=100)
+
+        assert counts == []
+
+
+class TestRunDeleteBySender:
+    """Tests for deleting emails from a specific sender."""
+
+    def test_dry_run_previews_without_trashing(self):
+        mock_service = Mock()
+        mock_msg_list = Mock()
+        mock_msg_list.execute.return_value = {
+            "messages": [{"id": "msg1"}, {"id": "msg2"}],
+            "nextPageToken": None,
+        }
+        mock_messages = Mock()
+        mock_messages.list.return_value = mock_msg_list
+        mock_users = Mock()
+        mock_users.messages.return_value = mock_messages
+        mock_service.users.return_value = mock_users
+
+        with patch("organize_gmail.operations.time.sleep"):
+            run_delete_by_sender(mock_service, "spam.com", dry_run=True, max_results=500)
+
+        # batch never created in dry-run
+        mock_service.new_batch_http_request.assert_not_called()
+
+    def test_trashes_messages_when_confirmed(self, monkeypatch):
+        import io
+        mock_service = Mock()
+        mock_msg_list = Mock()
+        mock_msg_list.execute.side_effect = [
+            {"messages": [{"id": "msg1"}], "nextPageToken": None},
+        ]
+        # Build a batch mock that invokes callbacks
+        mock_batch = TestRunCountBySender._make_batch_mock(None, [None])
+        mock_service.new_batch_http_request.return_value = mock_batch
+        mock_messages = Mock()
+        mock_messages.list.return_value = mock_msg_list
+        mock_messages.trash.return_value = Mock()
+        mock_users = Mock()
+        mock_users.messages.return_value = mock_messages
+        mock_service.users.return_value = mock_users
+
+        monkeypatch.setattr("sys.stdin", io.StringIO("y\n"))
+        with patch("organize_gmail.operations.time.sleep"):
+            run_delete_by_sender(mock_service, "spam.com", dry_run=False, max_results=500)
+
+        mock_messages.trash.assert_called_once_with(userId="me", id="msg1")
+
+    def test_skips_when_user_declines(self, monkeypatch):
+        import io
+        mock_service = Mock()
+        mock_msg_list = Mock()
+        mock_msg_list.execute.return_value = {
+            "messages": [{"id": "msg1"}],
+            "nextPageToken": None,
+        }
+        mock_messages = Mock()
+        mock_messages.list.return_value = mock_msg_list
+        mock_users = Mock()
+        mock_users.messages.return_value = mock_messages
+        mock_service.users.return_value = mock_users
+
+        monkeypatch.setattr("sys.stdin", io.StringIO("n\n"))
+        with patch("organize_gmail.operations.time.sleep"):
+            run_delete_by_sender(mock_service, "spam.com", dry_run=False, max_results=500)
+
+        mock_messages.trash.assert_not_called()
+
+    def test_dry_run_shows_what_would_happen(self, capsys):
+        mock_service = Mock()
+        mock_msg_list = Mock()
+        mock_msg_list.execute.return_value = {
+            "messages": [{"id": "msg1"}, {"id": "msg2"}],
+            "nextPageToken": None,
+        }
+        mock_messages = Mock()
+        mock_messages.list.return_value = mock_msg_list
+        mock_users = Mock()
+        mock_users.messages.return_value = mock_messages
+        mock_service.users.return_value = mock_users
+
+        with patch("organize_gmail.operations.time.sleep"):
+            run_delete_by_sender(mock_service, "spam.com", dry_run=True, max_results=500)
+
+        captured = capsys.readouterr()
+        assert "would trash 2 emails" in captured.out
+        assert "spam.com" in captured.out
+
+
+class TestCountAndDeleteCLI:
+    """Tests for --count and --delete-sender CLI flags."""
+
+    @patch("organize_gmail.cli.authenticate")
+    @patch("organize_gmail.cli.run_count_by_sender")
+    def test_count_flag(self, mock_count, mock_auth):
+        mock_service = Mock()
+        mock_auth.return_value = mock_service
+
+        with patch("sys.argv", ["organize_gmail.py", "--count"]):
+            main()
+
+        mock_count.assert_called_once_with(mock_service, max_results=0, top_n=None)
+
+    @patch("organize_gmail.cli.authenticate")
+    @patch("organize_gmail.cli.run_count_by_sender")
+    def test_count_with_sample(self, mock_count, mock_auth):
+        mock_service = Mock()
+        mock_auth.return_value = mock_service
+
+        with patch("sys.argv", ["organize_gmail.py", "--count", "--sample", "200"]):
+            main()
+
+        mock_count.assert_called_once_with(mock_service, max_results=200, top_n=None)
+
+    @patch("organize_gmail.cli.authenticate")
+    @patch("organize_gmail.cli.run_delete_by_sender")
+    def test_delete_sender_flag(self, mock_delete, mock_auth):
+        mock_service = Mock()
+        mock_auth.return_value = mock_service
+
+        with patch("sys.argv", ["organize_gmail.py", "--delete-sender", "spam.com"]):
+            main()
+
+        mock_delete.assert_called_once_with(
+            mock_service, "spam.com", dry_run=False, max_results=0
+        )
+
+    @patch("organize_gmail.cli.authenticate")
+    @patch("organize_gmail.cli.run_delete_by_sender")
+    def test_delete_sender_with_dry_run(self, mock_delete, mock_auth):
+        mock_service = Mock()
+        mock_auth.return_value = mock_service
+
+        with patch("sys.argv", [
+            "organize_gmail.py", "--delete-sender", "spam.com", "--dry-run"
+        ]):
+            main()
+
+        mock_delete.assert_called_once_with(
+            mock_service, "spam.com", dry_run=True, max_results=0
+        )
+
+    @patch("organize_gmail.cli.authenticate")
+    @patch("organize_gmail.cli.run_delete_by_sender")
+    def test_delete_sender_with_sample(self, mock_delete, mock_auth):
+        mock_service = Mock()
+        mock_auth.return_value = mock_service
+
+        with patch("sys.argv", [
+            "organize_gmail.py", "--delete-sender", "spam.com", "--sample", "100"
+        ]):
+            main()
+
+        mock_delete.assert_called_once_with(
+            mock_service, "spam.com", dry_run=False, max_results=100
+        )
+
+
+class TestRollupDomain:
+    """Tests for domain subdomain rollup."""
+
+    def test_two_part_domain_unchanged(self):
+        assert _rollup_domain("glassdoor.com") == "glassdoor.com"
+
+    def test_subdomain_rolls_up(self):
+        assert _rollup_domain("mail.glassdoor.com") == "glassdoor.com"
+        assert _rollup_domain("email.glassdoor.com") == "glassdoor.com"
+
+    def test_deep_subdomain_rolls_up(self):
+        assert _rollup_domain("alerts.mail.glassdoor.com") == "glassdoor.com"
+
+    def test_compound_tld_preserved(self):
+        assert _rollup_domain("example.co.uk") == "example.co.uk"
+        assert _rollup_domain("mail.example.co.uk") == "example.co.uk"
+        assert _rollup_domain("example.com.au") == "example.com.au"
+
+    def test_single_part_passthrough(self):
+        assert _rollup_domain("localhost") == "localhost"
