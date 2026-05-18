@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-embedding = ["sentence-transformers"]
+embedding = ["sentence-transformers", "numpy<2"]
 
 [project.scripts]
 gmail-organizer = "organize_gmail.cli:main"
