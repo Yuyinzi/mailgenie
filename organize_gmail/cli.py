@@ -69,7 +69,8 @@ def main():
     parser.add_argument(
         "--embedding-model",
         default="all-MiniLM-L6-v2",
-        help="Sentence-transformers model for embedding method (default: all-MiniLM-L6-v2). Try BAAI/bge-small-en for better accuracy.",
+        help="Sentence-transformers model (default: all-MiniLM-L6-v2). "
+             "For multilingual/mixed-language email, use: paraphrase-multilingual-MiniLM-L12-v2.",
     )
     parser.add_argument(
         "--embedding-threshold",

@@ -120,7 +120,10 @@ pip install sentence-transformers
 # Use embedding matching with default model (all-MiniLM-L6-v2, ~80MB)
 gmail-organizer --cleanup --method embedding
 
-# Use a different model
+# Use a multilingual model for Chinese/mixed-language email
+gmail-organizer --cleanup --method embedding --embedding-model paraphrase-multilingual-MiniLM-L12-v2
+
+# Use a better English model
 gmail-organizer --cleanup --method embedding --embedding-model BAAI/bge-small-en
 
 # Adjust similarity threshold (default 0.4). Lower = more lenient, higher = stricter.
@@ -130,9 +133,11 @@ gmail-organizer --cleanup --method embedding --embedding-threshold 0.5
 **How it works:** The script embeds each email's `sender_domain + subject` and compares it to pre-computed embeddings for each category. The email is assigned to the closest category if the similarity exceeds the threshold. Otherwise it gets the "General" label.
 
 **Recommended models:**
-- `all-MiniLM-L6-v2` — Fast, small (~80MB), good quality (default)
-- `BAAI/bge-small-en` — Slightly better for semantic search (~130MB)
-- `all-mpnet-base-v2` — Higher quality but larger (~420MB)
+- `all-MiniLM-L6-v2` — Fast, small (~80MB), English only (default)
+- `paraphrase-multilingual-MiniLM-L12-v2` — **Multilingual** (50+ languages including Chinese), ~120MB
+- `BAAI/bge-small-en` — Better accuracy for English (~130MB)
+
+If your email contains non-English content (Chinese, Japanese, etc.), you **must** use a multilingual model. English-only models will produce random results for other languages.
 
 Models are downloaded automatically on first use and cached locally.
 
