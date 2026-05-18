@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import sys
 
 from organize_gmail.config import RULES
@@ -97,13 +98,18 @@ def main():
 
     service = authenticate(args.credentials, args.token)
 
-    # Load rules: from file if provided, else use hardcoded RULES
+    # Load rules: from --rules-file, then generated_rules.json, then hardcoded
     if args.rules_file:
         with open(args.rules_file, "r") as f:
             rules = json.load(f)
         print(f"📋 Loaded {len(rules)} rules from {args.rules_file}")
+    elif os.path.exists("generated_rules.json"):
+        with open("generated_rules.json", "r") as f:
+            rules = json.load(f)
+        print(f"📋 Loaded {len(rules)} rules from generated_rules.json (auto-detected)")
     else:
         rules = RULES
+        print(f"📋 Using {len(RULES)} built-in rules")
 
     # Create matcher based on --method
     matcher = None

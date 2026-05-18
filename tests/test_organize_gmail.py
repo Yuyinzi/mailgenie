@@ -1106,11 +1106,12 @@ class TestRunFilterSetup:
 class TestMain:
     """Tests for CLI entry point."""
 
+    @patch("organize_gmail.cli.os.path.exists", return_value=False)
     @patch("organize_gmail.cli.authenticate")
     @patch("organize_gmail.cli.run_bulk_cleanup")
     @patch("organize_gmail.cli.run_filter_setup")
     def test_cleanup_flag_runs_bulk_cleanup(
-        self, mock_filter_setup, mock_cleanup, mock_auth
+        self, mock_filter_setup, mock_cleanup, mock_auth, mock_exists
     ):
         mock_service = Mock()
         mock_auth.return_value = mock_service
@@ -1124,11 +1125,12 @@ class TestMain:
         )
         mock_filter_setup.assert_not_called()
 
+    @patch("organize_gmail.cli.os.path.exists", return_value=False)
     @patch("organize_gmail.cli.authenticate")
     @patch("organize_gmail.cli.run_bulk_cleanup")
     @patch("organize_gmail.cli.run_filter_setup")
     def test_setup_filters_flag_runs_filter_setup(
-        self, mock_filter_setup, mock_cleanup, mock_auth
+        self, mock_filter_setup, mock_cleanup, mock_auth, mock_exists
     ):
         mock_service = Mock()
         mock_auth.return_value = mock_service
@@ -1140,11 +1142,12 @@ class TestMain:
         mock_cleanup.assert_not_called()
         mock_filter_setup.assert_called_once_with(mock_service, RULES)
 
+    @patch("organize_gmail.cli.os.path.exists", return_value=False)
     @patch("organize_gmail.cli.authenticate")
     @patch("organize_gmail.cli.run_bulk_cleanup")
     @patch("organize_gmail.cli.run_filter_setup")
     def test_both_flags_runs_both(
-        self, mock_filter_setup, mock_cleanup, mock_auth
+        self, mock_filter_setup, mock_cleanup, mock_auth, mock_exists
     ):
         mock_service = Mock()
         mock_auth.return_value = mock_service
@@ -1158,9 +1161,10 @@ class TestMain:
         mock_cleanup.assert_called_once()
         mock_filter_setup.assert_called_once()
 
+    @patch("organize_gmail.cli.os.path.exists", return_value=False)
     @patch("organize_gmail.cli.authenticate")
     @patch("organize_gmail.cli.run_bulk_cleanup")
-    def test_dry_run_passed_to_cleanup(self, mock_cleanup, mock_auth):
+    def test_dry_run_passed_to_cleanup(self, mock_cleanup, mock_auth, mock_exists):
         mock_service = Mock()
         mock_auth.return_value = mock_service
 
@@ -1183,9 +1187,10 @@ class TestMain:
         assert exc_info.value.code == 1
         mock_auth.assert_not_called()
 
+    @patch("organize_gmail.cli.os.path.exists", return_value=False)
     @patch("organize_gmail.cli.authenticate")
     @patch("organize_gmail.cli.run_bulk_cleanup")
-    def test_custom_paths(self, mock_cleanup, mock_auth):
+    def test_custom_paths(self, mock_cleanup, mock_auth, mock_exists):
         mock_service = Mock()
         mock_auth.return_value = mock_service
 
@@ -1738,6 +1743,50 @@ class TestRunCountBySender:
 
         assert len(counts) == 1
 
+    def test_retries_failed_gets(self):
+        """Failed sub-requests are retried in subsequent batch rounds."""
+        mock_service = Mock()
+
+        mock_msg_list = Mock()
+        mock_msg_list.execute.return_value = {
+            "messages": [{"id": "a"}, {"id": "b"}],
+            "nextPageToken": None,
+        }
+
+        # First batch: "a" succeeds, "b" fails
+        batch1 = Mock()
+        cbs1 = []
+        def add1(request, callback=None, request_id=None):
+            cbs1.append(callback)
+        def exec1():
+            cbs1[0]("r0", {"payload": {"headers": [{"name": "From", "value": "x@a.com"}]}}, None)
+            cbs1[1]("r1", None, Exception("rate limit"))
+        batch1.add = add1
+        batch1.execute = exec1
+
+        # Second batch (retry): "b" succeeds
+        batch2 = Mock()
+        cbs2 = []
+        def add2(request, callback=None, request_id=None):
+            cbs2.append(callback)
+        def exec2():
+            cbs2[0]("r0", {"payload": {"headers": [{"name": "From", "value": "y@b.com"}]}}, None)
+        batch2.add = add2
+        batch2.execute = exec2
+
+        mock_service.new_batch_http_request.side_effect = [batch1, batch2]
+
+        mock_messages = Mock()
+        mock_messages.list.return_value = mock_msg_list
+        mock_users = Mock()
+        mock_users.messages.return_value = mock_messages
+        mock_service.users.return_value = mock_users
+
+        with patch("organize_gmail.operations.time.sleep"):
+            counts = run_count_by_sender(mock_service, max_results=100)
+
+        assert counts == [("a.com", 1), ("b.com", 1)]
+
     def test_empty_inbox(self):
         mock_service = Mock()
         mock_msg_list = Mock()
@@ -1846,9 +1895,10 @@ class TestRunDeleteBySender:
 class TestCountAndDeleteCLI:
     """Tests for --count and --delete-sender CLI flags."""
 
+    @patch("organize_gmail.cli.os.path.exists", return_value=False)
     @patch("organize_gmail.cli.authenticate")
     @patch("organize_gmail.cli.run_count_by_sender")
-    def test_count_flag(self, mock_count, mock_auth):
+    def test_count_flag(self, mock_count, mock_auth, mock_exists):
         mock_service = Mock()
         mock_auth.return_value = mock_service
 
@@ -1857,9 +1907,10 @@ class TestCountAndDeleteCLI:
 
         mock_count.assert_called_once_with(mock_service, max_results=0, top_n=None)
 
+    @patch("organize_gmail.cli.os.path.exists", return_value=False)
     @patch("organize_gmail.cli.authenticate")
     @patch("organize_gmail.cli.run_count_by_sender")
-    def test_count_with_sample(self, mock_count, mock_auth):
+    def test_count_with_sample(self, mock_count, mock_auth, mock_exists):
         mock_service = Mock()
         mock_auth.return_value = mock_service
 
@@ -1868,9 +1919,10 @@ class TestCountAndDeleteCLI:
 
         mock_count.assert_called_once_with(mock_service, max_results=200, top_n=None)
 
+    @patch("organize_gmail.cli.os.path.exists", return_value=False)
     @patch("organize_gmail.cli.authenticate")
     @patch("organize_gmail.cli.run_delete_by_sender")
-    def test_delete_sender_flag(self, mock_delete, mock_auth):
+    def test_delete_sender_flag(self, mock_delete, mock_auth, mock_exists):
         mock_service = Mock()
         mock_auth.return_value = mock_service
 
@@ -1881,9 +1933,10 @@ class TestCountAndDeleteCLI:
             mock_service, "spam.com", dry_run=False, max_results=0
         )
 
+    @patch("organize_gmail.cli.os.path.exists", return_value=False)
     @patch("organize_gmail.cli.authenticate")
     @patch("organize_gmail.cli.run_delete_by_sender")
-    def test_delete_sender_with_dry_run(self, mock_delete, mock_auth):
+    def test_delete_sender_with_dry_run(self, mock_delete, mock_auth, mock_exists):
         mock_service = Mock()
         mock_auth.return_value = mock_service
 
@@ -1896,9 +1949,10 @@ class TestCountAndDeleteCLI:
             mock_service, "spam.com", dry_run=True, max_results=0
         )
 
+    @patch("organize_gmail.cli.os.path.exists", return_value=False)
     @patch("organize_gmail.cli.authenticate")
     @patch("organize_gmail.cli.run_delete_by_sender")
-    def test_delete_sender_with_sample(self, mock_delete, mock_auth):
+    def test_delete_sender_with_sample(self, mock_delete, mock_auth, mock_exists):
         mock_service = Mock()
         mock_auth.return_value = mock_service
 
