@@ -149,6 +149,21 @@ gmail-organizer --setup-filters
 
 Creates native Gmail filters so incoming emails matching your rules are auto-labeled by Gmail's servers.
 
+### Re-label mislabeled emails
+
+```bash
+# Re-evaluate ALL labeled emails against current rules
+gmail-organizer --relabel
+
+# Only re-evaluate emails with a specific label
+gmail-organizer --relabel --relabel-label Security
+
+# Preview without making changes
+gmail-organizer --relabel --relabel-label Security --dry-run
+```
+
+Use this after editing your rules or `generated_rules.json` to fix emails that were labeled under old rules.
+
 ### Combine operations
 
 ```bash
@@ -199,6 +214,8 @@ Emails are moved to Trash (recoverable for 30 days), not permanently deleted.
 --cleanup              Run bulk cleanup
 --setup-filters        Create Gmail filters
 --analyze              Analyze emails and discover categories using LLM
+--relabel              Re-evaluate labeled emails and fix mismatches
+--relabel-label LABEL  Only re-evaluate emails with a specific label
 --sample N             Max emails to process (default: 0 = all).
                        --analyze uses 1000 if --sample is not set.
 --rules-file PATH      Load rules from JSON file instead of hardcoded RULES

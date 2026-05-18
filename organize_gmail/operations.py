@@ -25,8 +25,12 @@ from organize_gmail.analysis import fetch_all_messages
 # ============ BULK CLEANUP ============
 
 
-def run_relabel(service, rules, dry_run=False, matcher=None):
-    """Re-evaluate already-labeled emails and fix mismatched labels."""
+def run_relabel(service, rules, dry_run=False, matcher=None, label_filter=None):
+    """Re-evaluate already-labeled emails and fix mismatched labels.
+
+    If label_filter is given, only emails with that specific label are checked.
+    Otherwise, all emails with any managed label are re-evaluated.
+    """
     if matcher is None:
         matcher = RegexMatcher(rules)
 
@@ -36,6 +40,12 @@ def run_relabel(service, rules, dry_run=False, matcher=None):
     managed.add(DEFAULT_LABEL)
     managed_ids = {name_to_id[n] for n in managed if n in name_to_id}
 
+    # Validate label_filter if provided
+    if label_filter and label_filter not in name_to_id:
+        print(f"❌ Label '{label_filter}' not found in Gmail.")
+        print(f"   Available managed labels: {', '.join(sorted(managed & set(name_to_id)))}")
+        return
+
     label_ids = {}
     for name in managed:
         label_ids[name] = get_or_create_label(service, name)
@@ -44,13 +54,16 @@ def run_relabel(service, rules, dry_run=False, matcher=None):
     checked = 0
     page_token = None
 
+    # Build query: either filter by specific label or fetch all
+    query = f"label:{label_filter}" if label_filter else None
+    scope = f"label:{label_filter}" if label_filter else "all labels"
+    print(f"🔍 Re-evaluating emails ({scope})...")
+
     while True:
-        results = (
-            service.users()
-            .messages()
-            .list(userId="me", maxResults=100, pageToken=page_token)
-            .execute()
-        )
+        kwargs = {"userId": "me", "maxResults": 100, "pageToken": page_token}
+        if query:
+            kwargs["q"] = query
+        results = service.users().messages().list(**kwargs).execute()
         messages = results.get("messages", [])
         page_token = results.get("nextPageToken")
 

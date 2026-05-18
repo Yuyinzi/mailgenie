@@ -1610,6 +1610,77 @@ class TestRunRelabel:
 
         mock_messages.modify.assert_not_called()
 
+    def test_relabel_with_label_filter(self):
+        """Only emails with the specified label are evaluated."""
+        mock_service = Mock()
+
+        mock_label_list = Mock()
+        mock_label_list.execute.return_value = {
+            "labels": [
+                {"id": "L_Jobs", "name": "Jobs"},
+                {"id": "L_Sec", "name": "Security"},
+                {"id": "L_Gen", "name": "General"},
+            ]
+        }
+        mock_labels = Mock()
+        mock_labels.list.return_value = mock_label_list
+        mock_users = Mock()
+        mock_users.labels.return_value = mock_labels
+        mock_service.users.return_value = mock_users
+
+        mock_msg_get = Mock()
+        mock_msg_get.execute.return_value = {
+            "labelIds": ["L_Sec"],
+            "payload": {
+                "headers": [
+                    {"name": "From", "value": "noreply@bank.com"},
+                    {"name": "Subject", "value": "Suspicious login attempt"},
+                ]
+            },
+        }
+        mock_messages = Mock()
+        mock_messages.get.return_value = mock_msg_get
+        mock_msg_list = Mock()
+        mock_msg_list.execute.return_value = {
+            "messages": [{"id": "msg1"}],
+            "nextPageToken": None,
+        }
+        mock_messages.list.return_value = mock_msg_list
+        mock_users.messages.return_value = mock_messages
+
+        rules = [
+            {"label": "Security", "domains": ["bank.com"], "subject_keywords": ["login"], "match_mode": "any"},
+        ]
+
+        with patch("organize_gmail.operations.time.sleep"):
+            run_relabel(mock_service, rules, label_filter="Security")
+
+        # list() should have been called with q="label:Security"
+        list_kwargs = mock_messages.list.call_args[1]
+        assert list_kwargs["q"] == "label:Security"
+
+    def test_relabel_bad_label_filter(self):
+        """Invalid label_filter shows error and returns early."""
+        mock_service = Mock()
+
+        mock_label_list = Mock()
+        mock_label_list.execute.return_value = {
+            "labels": [{"id": "L_Jobs", "name": "Jobs"}]
+        }
+        mock_labels = Mock()
+        mock_labels.list.return_value = mock_label_list
+        mock_users = Mock()
+        mock_users.labels.return_value = mock_labels
+        mock_messages = Mock()
+        mock_users.messages.return_value = mock_messages
+        mock_service.users.return_value = mock_users
+
+        with patch("organize_gmail.operations.time.sleep"):
+            run_relabel(mock_service, [], label_filter="NoSuchLabel")
+
+        # Should return early without calling messages().list()
+        mock_messages.list.assert_not_called()
+
 
 class TestTrashMessage:
     """Tests for trashing (soft-deleting) messages."""

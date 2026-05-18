@@ -24,7 +24,15 @@ def main():
     parser.add_argument(
         "--relabel",
         action="store_true",
-        help="Re-evaluate already-labeled emails and fix mismatched labels",
+        help="Re-evaluate already-labeled emails and fix mismatched labels. "
+             "Use with --relabel-label to target a specific label.",
+    )
+    parser.add_argument(
+        "--relabel-label",
+        type=str,
+        default=None,
+        help="Only re-evaluate emails with this label (e.g., 'Security'). "
+             "Without this, all labeled emails are checked.",
     )
     parser.add_argument(
         "--analyze",
@@ -130,7 +138,8 @@ def main():
         return
 
     if args.relabel:
-        run_relabel(service, rules, dry_run=args.dry_run, matcher=matcher)
+        run_relabel(service, rules, dry_run=args.dry_run, matcher=matcher,
+                    label_filter=args.relabel_label)
 
     if args.cleanup:
         run_bulk_cleanup(
