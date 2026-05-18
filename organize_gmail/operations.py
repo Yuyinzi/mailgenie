@@ -100,17 +100,24 @@ def run_relabel(service, rules, dry_run=False, matcher=None, label_filter=None):
                 new_label = DEFAULT_LABEL
 
             if new_label != current_managed[0]:
-                remove_ids = [name_to_id[n] for n in current_managed if n in name_to_id]
-                if not dry_run:
-                    service.users().messages().modify(
-                        userId="me",
-                        id=msg_id,
-                        body={
-                            "removeLabelIds": remove_ids,
-                            "addLabelIds": [label_ids[new_label]],
-                        },
-                    ).execute()
-                    time.sleep(0.1)
+                # Don't both add and remove the same label
+                new_label_id = label_ids[new_label]
+                remove_ids = [name_to_id[n] for n in current_managed
+                              if n in name_to_id and name_to_id[n] != new_label_id]
+                if remove_ids and not dry_run:
+                    try:
+                        service.users().messages().modify(
+                            userId="me",
+                            id=msg_id,
+                            body={
+                                "removeLabelIds": remove_ids,
+                                "addLabelIds": [new_label_id],
+                            },
+                        ).execute()
+                        time.sleep(0.1)
+                    except Exception as e:
+                        print(f"  ⚠️  Skipped {msg_id}: {e}")
+                        continue
                 subject_display = subject[:60] if subject else "(no subject)"
                 print(f"  🔄 [{subject_display}] {current_managed[0]} → {new_label}")
                 fixed += 1
@@ -179,9 +186,13 @@ def run_bulk_cleanup(service, rules, state_path, dry_run=False, matcher=None):
                 label_name = DEFAULT_LABEL
 
             if not dry_run:
-                apply_label(service, msg_id, label_ids[label_name])
-                processed_ids.add(msg_id)
-                time.sleep(0.1)  # Rate limiting
+                try:
+                    apply_label(service, msg_id, label_ids[label_name])
+                    processed_ids.add(msg_id)
+                    time.sleep(0.1)
+                except Exception as e:
+                    print(f"  ⚠️  Skipped {msg_id}: {e}")
+                    continue
 
             label_counts[label_name] += 1
             total_labeled += 1
