@@ -61,8 +61,8 @@ def authenticate(credentials_path, token_path):
 
     # If token has no refresh_token, it can never auto-refresh. Force re-auth.
     if creds and not creds.refresh_token:
-        print("Token missing refresh_token — re-authenticating once to get one.\n"
-              "  (After this, future runs will auto-refresh silently.)")
+        print("⚠️  Token missing refresh_token — re-authenticating once to get one.\n"
+              "   (After this, future runs will auto-refresh silently.)")
         os.remove(token_path)
         creds = None
 
@@ -70,9 +70,9 @@ def authenticate(credentials_path, token_path):
         if creds and creds.expired and creds.refresh_token:
             try:
                 creds.refresh(Request())
-                print("Token auto-refreshed.")
+                print("🔄 Token auto-refreshed.")
             except Exception as e:
-                print(f"Token refresh failed ({e}), re-authenticating...")
+                print(f"❌ Token refresh failed ({e}), re-authenticating...")
                 creds = None
         if not creds or not creds.valid:
             flow = InstalledAppFlow.from_client_secrets_file(
@@ -95,9 +95,9 @@ def authenticate(credentials_path, token_path):
         if os.path.getsize(token_path) == 0:
             raise RuntimeError(f"Failed to save token to {token_path} (file is empty)")
         if "refresh_token" not in data.lower():
-            print("Warning: no refresh_token in saved token. Re-auth may be needed next run.")
+            print("⚠️  No refresh_token in saved token. Re-auth may be needed next run.")
         else:
-            print(f"Token saved to {os.path.abspath(token_path)}")
+            print(f"💾 Token saved to {os.path.abspath(token_path)}")
 
     return build("gmail", "v1", credentials=creds)
 

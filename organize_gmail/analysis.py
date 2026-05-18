@@ -162,14 +162,14 @@ def categorize_domains(domain_data, chunk_size=50):
         prompt = build_categorization_prompt(chunk)
         messages = [{"role": "user", "content": prompt}]
 
-        print(f"  Analyzing batch {i + 1}/{len(chunks)} ({len(chunk)} domains)...")
+        print(f"  🤖 Analyzing batch {i + 1}/{len(chunks)} ({len(chunk)} domains)...")
         try:
             response = call_llm(messages)
             result = json.loads(response)
             categories = result.get("categories", [])
             all_categories.extend(categories)
         except (json.JSONDecodeError, KeyError, RuntimeError) as e:
-            print(f"  Warning: failed to process batch {i + 1}: {e}")
+            print(f"  ⚠️  Failed to process batch {i + 1}: {e}")
             continue
 
         if i < len(chunks) - 1:
@@ -233,11 +233,11 @@ def analyze_emails(service, max_emails=1000):
     try:
         get_llm_client()
     except RuntimeError as e:
-        print(f"Error: {e}")
-        print("Create a .env file with OPENAI_API_KEY and optionally OPENAI_BASE_URL")
+        print(f"❌ {e}")
+        print("💡 Create a .env file with OPENAI_API_KEY and optionally OPENAI_BASE_URL")
         sys.exit(1)
 
-    print(f"Fetching up to {max_emails} emails for analysis...")
+    print(f"📧 Fetching up to {max_emails} emails for analysis...")
 
     # Fetch emails
     all_messages = []
@@ -252,7 +252,7 @@ def analyze_emails(service, max_emails=1000):
         if not page_token:
             break
 
-    print(f"Fetched {len(all_messages)} emails. Extracting sender data...")
+    print(f"📋 Fetched {len(all_messages)} emails. Extracting sender data...")
 
     # Extract domain + subject from each email
     email_data = []
@@ -276,7 +276,7 @@ def analyze_emails(service, max_emails=1000):
 
     # Aggregate by domain
     domain_data = aggregate_domains(email_data)
-    print(f"Found {len(domain_data)} unique sender domains.")
+    print(f"🔍 Found {len(domain_data)} unique sender domains.")
 
     # Sort by frequency (most common first)
     domain_data = dict(
@@ -284,11 +284,11 @@ def analyze_emails(service, max_emails=1000):
     )
 
     # Categorize with LLM
-    print(f"Categorizing domains with LLM (batch size: 50)...")
+    print(f"🤖 Categorizing domains with LLM (batch size: 50)...")
     categories = categorize_domains(domain_data, chunk_size=50)
     categories = consolidate_categories(categories)
 
-    print(f"\nDiscovered {len(categories)} categories:")
+    print(f"\n✨ Discovered {len(categories)} categories:")
     for cat in categories:
         domain_count = len(cat["domains"])
         print(f"  {cat['name']}: {domain_count} domains")
@@ -300,6 +300,6 @@ def analyze_emails(service, max_emails=1000):
     rules_path = "generated_rules.json"
     with open(rules_path, "w") as f:
         json.dump(rules, f, indent=2)
-    print(f"\nGenerated rules saved to {rules_path}")
+    print(f"\n💾 Generated rules saved to {rules_path}")
 
     return rules

@@ -98,13 +98,17 @@ def run_relabel(service, rules, dry_run=False, matcher=None):
                         },
                     ).execute()
                     time.sleep(0.1)
-                print(f"  {current_managed[0]} → {new_label}")
+                subject_display = subject[:60] if subject else "(no subject)"
+                print(f"  🔄 [{subject_display}] {current_managed[0]} → {new_label}")
                 fixed += 1
+
+            if checked % 50 == 0:
+                print(f"  ✅ Checked {checked} emails, fixed {fixed}")
 
         if not page_token:
             break
 
-    print(f"\nDone! Checked {checked} labeled emails, fixed {fixed}.")
+    print(f"\n🎉 Done! Checked {checked} labeled emails, fixed {fixed}.")
 
 
 def run_bulk_cleanup(service, rules, state_path, dry_run=False, matcher=None):
@@ -169,8 +173,11 @@ def run_bulk_cleanup(service, rules, state_path, dry_run=False, matcher=None):
             label_counts[label_name] += 1
             total_labeled += 1
 
+            subject_display = subject[:60] if subject else "(no subject)"
+            print(f"  🏷️  [{subject_display}] → {label_name}")
+
             if total_labeled % 50 == 0:
-                print(f"Processed {total_labeled} emails...")
+                print(f"  ✅ Processed {total_labeled} emails")
 
         if not dry_run:
             save_processed_ids(state_path, processed_ids)
@@ -178,7 +185,7 @@ def run_bulk_cleanup(service, rules, state_path, dry_run=False, matcher=None):
         if not page_token:
             break
 
-    print(f"\nDone! Labeled {total_labeled} emails:")
+    print(f"\n🎉 Done! Labeled {total_labeled} emails:")
     for name, count in label_counts.items():
         if count > 0:
             print(f"  {name}: {count}")
@@ -198,14 +205,14 @@ def run_filter_setup(service, rules):
         try:
             label_id = get_or_create_label(service, label_name)
             create_gmail_filter(service, rule, label_id)
-            print(f"  Created filter for: {label_name}")
+            print(f"  🔧 Created filter for: {label_name}")
             created += 1
         except Exception as e:
-            print(f"  Failed to create filter for {label_name}: {e}")
+            print(f"  ❌ Failed to create filter for {label_name}: {e}")
             failed += 1
         time.sleep(0.5)  # Rate limiting
 
-    print(f"\nFilter setup complete: {created} created, {failed} failed")
+    print(f"\n✅ Filter setup: {created} created, {failed} failed")
 
 
 # ============ SENDER COUNTING ============
@@ -242,7 +249,7 @@ def _batch_execute_with_retry(batch, max_retries=5):
         except Exception as e:
             if "rateLimitExceeded" in str(e) or "Quota exceeded" in str(e):
                 wait = (2 ** attempt) * 2
-                print(f"  Rate limited, retrying in {wait}s...")
+                print(f"  ⏳ Rate limited, retrying in {wait}s...")
                 time.sleep(wait)
                 continue
             raise
@@ -252,17 +259,8 @@ def _batch_execute_with_retry(batch, max_retries=5):
 
 def run_count_by_sender(service, max_results=0, top_n=None):
     """Count emails per sender domain and return sorted totals."""
-    target = max_results if max_results else "all"
-    print(f"Counting emails by sender (max: {target})...")
-
-    # Get total estimate for progress
-    estimate = service.users().messages().list(
-        userId="me", q="", maxResults=1, fields="resultSizeEstimate"
-    ).execute()
-    total = min(estimate.get("resultSizeEstimate", 0), max_results) if max_results \
-        else estimate.get("resultSizeEstimate", 0)
-    if total:
-        print(f"  ~{total} emails to analyze\n")
+    target = f"max {max_results}" if max_results else "all"
+    print(f"📊 Counting emails by sender ({target})...")
 
     counts = Counter()
     page_token = None
@@ -276,28 +274,38 @@ def run_count_by_sender(service, max_results=0, top_n=None):
         if not messages:
             break
 
-        # Fetch all headers in a single batch API call
-        batch = service.new_batch_http_request()
+        # Fetch headers in batches with retry for failed sub-requests
+        pending = [m["id"] for m in messages]
         results = {}
 
-        def make_callback(msg_id):
-            def callback(request_id, response, exception):
-                if exception is None:
-                    results[msg_id] = response
-            return callback
+        for retry_round in range(5):
+            if not pending:
+                break
+            if retry_round > 0:
+                time.sleep(2 ** retry_round)
 
-        for msg_ref in messages:
-            batch.add(
-                service.users().messages().get(
-                    userId="me",
-                    id=msg_ref["id"],
-                    format="metadata",
-                    metadataHeaders=["From"],
-                ),
-                callback=make_callback(msg_ref["id"]),
-            )
+            batch = service.new_batch_http_request()
+            failed = []
 
-        _batch_execute_with_retry(batch)
+            def make_callback(mid):
+                def callback(request_id, response, exception):
+                    if exception is None:
+                        results[mid] = response
+                    else:
+                        failed.append(mid)
+                return callback
+
+            for mid in pending:
+                batch.add(
+                    service.users().messages().get(
+                        userId="me", id=mid,
+                        format="metadata", metadataHeaders=["From"],
+                    ),
+                    callback=make_callback(mid),
+                )
+
+            _batch_execute_with_retry(batch)
+            pending = failed
 
         for msg_id, msg in results.items():
             headers = msg.get("payload", {}).get("headers", [])
@@ -306,11 +314,7 @@ def run_count_by_sender(service, max_results=0, top_n=None):
                 counts[_rollup_domain(sender)] += 1
 
         fetched += len(messages)
-        if total:
-            pct = fetched * 100 // total
-            print(f"  {pct}% — {fetched}/{total} emails")
-        else:
-            print(f"  Analyzed {fetched} emails...")
+        print(f"  📧 Analyzed {fetched} emails...")
 
         if max_results and fetched >= max_results:
             break
@@ -319,7 +323,7 @@ def run_count_by_sender(service, max_results=0, top_n=None):
 
     sorted_counts = counts.most_common(top_n)
 
-    print(f"\nSender counts ({fetched} emails analyzed):")
+    print(f"\n📊 Sender counts ({fetched} emails analyzed):")
     print(f"{'Count':>6}  Sender")
     print(f"{'------':>6}  ------")
     for sender, count in sorted_counts:
@@ -337,7 +341,7 @@ def run_delete_by_sender(service, sender, dry_run=False, max_results=500):
     Requires interactive confirmation (y/N) before proceeding.
     Trashed messages are recoverable from Gmail's Trash for 30 days.
     """
-    print(f"\nFinding emails from: {sender}")
+    print(f"\n🔍 Finding emails from: {sender}")
 
     # Count first
     to_trash = []
@@ -356,20 +360,20 @@ def run_delete_by_sender(service, sender, dry_run=False, max_results=500):
             break
 
     if not to_trash:
-        print("No emails found.")
+        print("📭 No emails found.")
         return
 
-    print(f"Found {len(to_trash)} emails from {sender}.")
+    print(f"📦 Found {len(to_trash)} emails from {sender}.")
 
     if dry_run:
-        print(f"DRY RUN — would trash {len(to_trash)} emails from {sender}.")
-        print("Run without --dry-run to proceed.")
+        print(f"🔍 DRY RUN — would trash {len(to_trash)} emails from {sender}.")
+        print("   Run without --dry-run to proceed.")
         return
 
-    print(f"Move {len(to_trash)} emails to Trash? (y/N): ", end="")
+    print(f"🗑️  Move {len(to_trash)} emails to Trash? (y/N): ", end="")
     response = input().strip().lower()
     if response != "y":
-        print("Cancelled.")
+        print("❌ Cancelled.")
         return
 
     trashed = 0
@@ -418,10 +422,10 @@ def run_delete_by_sender(service, sender, dry_run=False, max_results=500):
         if retry_round == 0:
             label = "Trashed"
         else:
-            label = f"Retry {retry_round}: trashed"
+            label = f"🔄 Retry {retry_round}: trashed"
         print(f"  {label} {trashed}/{total}"
               + (f" ({len(pending)} to retry)" if pending else ""))
 
     if pending:
-        print(f"  Gave up on {len(pending)} emails after 5 retries (rate limit)")
-    print(f"Trashed {trashed} emails from {sender}.")
+        print(f"  ⚠️  Gave up on {len(pending)} emails after 5 retries (rate limit)")
+    print(f"✅ Trashed {trashed} emails from {sender}.")

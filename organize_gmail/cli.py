@@ -101,7 +101,7 @@ def main():
     if args.rules_file:
         with open(args.rules_file, "r") as f:
             rules = json.load(f)
-        print(f"Loaded {len(rules)} rules from {args.rules_file}")
+        print(f"📋 Loaded {len(rules)} rules from {args.rules_file}")
     else:
         rules = RULES
 
@@ -109,17 +109,17 @@ def main():
     matcher = None
     if args.method == "embedding":
         matcher = EmbeddingMatcher(rules, model_name=args.embedding_model, threshold=args.embedding_threshold)
-        print(f"Using embedding matcher (model={args.embedding_model}, threshold={args.embedding_threshold})")
+        print(f"🧠 Using embedding matcher (model={args.embedding_model}, threshold={args.embedding_threshold})")
 
     if args.analyze:
         rules = analyze_emails(service, args.sample or 1000)
-        print("\nApply these rules? (y/n): ", end="")
+        print("\n🤖 Apply these rules? (y/n): ", end="")
         response = input().strip().lower()
         if response == "y":
             run_bulk_cleanup(service, rules, args.state, dry_run=args.dry_run, matcher=matcher)
             run_filter_setup(service, rules)
         else:
-            print("Rules saved but not applied. Review generated_rules.json")
+            print("💡 Rules saved but not applied. Review generated_rules.json")
         return
 
     if args.relabel:
