@@ -9,7 +9,7 @@ from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 
-from organize_gmail.config import SCOPES, DEFAULT_LABEL
+from mailgenie.config import SCOPES, DEFAULT_LABEL
 
 
 # ============ MESSAGE PARSING ============

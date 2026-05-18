@@ -7,7 +7,7 @@ import time
 
 from openai import OpenAI
 
-from organize_gmail.gmail import extract_sender_domain, extract_subject
+from mailgenie.gmail import extract_sender_domain, extract_subject
 
 
 _llm_client = None

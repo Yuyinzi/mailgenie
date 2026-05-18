@@ -1,7 +1,7 @@
 [project]
-name = "gmail-organizer"
+name = "mailgenie"
 version = "1.0.0"
-description = "Organize Gmail inbox by labeling, counting, and filtering emails"
+description = "Your wish is my command — organize Gmail with smart categorization"
 requires-python = ">=3.12"
 dependencies = [
     "google-api-python-client>=2.100.0",
@@ -15,7 +15,7 @@ dependencies = [
 embedding = ["sentence-transformers", "numpy<2"]
 
 [project.scripts]
-gmail-organizer = "organize_gmail.cli:main"
+mailgenie = "mailgenie.cli:main"
 
 [build-system]
 requires = ["setuptools>=64"]

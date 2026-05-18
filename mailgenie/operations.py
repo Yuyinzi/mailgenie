@@ -2,11 +2,11 @@
 
 import time
 
-from organize_gmail.config import DEFAULT_LABEL
-from organize_gmail.matching import RegexMatcher
+from mailgenie.config import DEFAULT_LABEL
+from mailgenie.matching import RegexMatcher
 from collections import Counter
 
-from organize_gmail.gmail import (
+from mailgenie.gmail import (
     extract_sender_domain,
     extract_subject,
     get_or_create_label,
@@ -19,7 +19,7 @@ from organize_gmail.gmail import (
     trash_message,
     fetch_messages_by_sender,
 )
-from organize_gmail.analysis import fetch_all_messages
+from mailgenie.analysis import fetch_all_messages
 
 
 # ============ BULK CLEANUP ============

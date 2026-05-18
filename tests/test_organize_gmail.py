@@ -4,25 +4,25 @@ from unittest.mock import Mock, patch, mock_open
 
 import pytest
 
-from organize_gmail.config import SCOPES, RULES, DEFAULT_LABEL
-from organize_gmail.matching import match_message, RegexMatcher, EmbeddingMatcher
-from organize_gmail.gmail import (
+from mailgenie.config import SCOPES, RULES, DEFAULT_LABEL
+from mailgenie.matching import match_message, RegexMatcher, EmbeddingMatcher
+from mailgenie.gmail import (
     extract_sender_domain, extract_subject, authenticate,
     get_or_create_label, fetch_unlabeled_messages, apply_label,
     load_processed_ids, save_processed_ids,
     build_filter_query, create_gmail_filter,
     trash_message, fetch_messages_by_sender,
 )
-from organize_gmail.analysis import (
+from mailgenie.analysis import (
     fetch_all_messages, aggregate_domains, chunk_domains,
     build_categorization_prompt, call_llm, get_llm_client,
     categorize_domains, consolidate_categories, generate_rules,
 )
-from organize_gmail.operations import (
+from mailgenie.operations import (
     run_bulk_cleanup, run_filter_setup, run_relabel,
     run_count_by_sender, run_delete_by_sender, _rollup_domain,
 )
-from organize_gmail.cli import main
+from mailgenie.cli import main
 
 
 class TestMatchMessage:
@@ -166,7 +166,7 @@ class TestMatchMessage:
 
     def test_rules_constant_is_defined(self):
         """Verify RULES is a non-empty list."""
-        from organize_gmail.config import RULES
+        from mailgenie.config import RULES
 
         assert isinstance(RULES, list)
         assert len(RULES) > 0
@@ -427,9 +427,9 @@ class TestExtractSubject:
 class TestAuthenticate:
     """Tests for Gmail API authentication."""
 
-    @patch("organize_gmail.gmail.build")
-    @patch("organize_gmail.gmail.os.path.exists")
-    @patch("organize_gmail.gmail.Credentials.from_authorized_user_file")
+    @patch("mailgenie.gmail.build")
+    @patch("mailgenie.gmail.os.path.exists")
+    @patch("mailgenie.gmail.Credentials.from_authorized_user_file")
     def test_load_existing_valid_token(
         self, mock_from_file, mock_exists, mock_build
     ):
@@ -451,9 +451,9 @@ class TestAuthenticate:
         mock_build.assert_called_once_with("gmail", "v1", credentials=mock_creds)
         assert result is not None
 
-    @patch("organize_gmail.gmail.build")
-    @patch("organize_gmail.gmail.os.path.exists")
-    @patch("organize_gmail.gmail.Credentials.from_authorized_user_file")
+    @patch("mailgenie.gmail.build")
+    @patch("mailgenie.gmail.os.path.exists")
+    @patch("mailgenie.gmail.Credentials.from_authorized_user_file")
     def test_token_not_exists_triggers_oauth(
         self, mock_from_file, mock_exists, mock_build
     ):
@@ -471,13 +471,13 @@ class TestAuthenticate:
         mock_build.return_value = Mock()
 
         with patch(
-            "organize_gmail.gmail.InstalledAppFlow.from_client_secrets_file",
+            "mailgenie.gmail.InstalledAppFlow.from_client_secrets_file",
             return_value=mock_flow,
         ):
             with patch("builtins.open", mock_open()):
-                with patch("organize_gmail.gmail.os.chmod"):
-                    with patch("organize_gmail.gmail.os.replace"):
-                        with patch("organize_gmail.gmail.os.path.getsize", return_value=100):
+                with patch("mailgenie.gmail.os.chmod"):
+                    with patch("mailgenie.gmail.os.replace"):
+                        with patch("mailgenie.gmail.os.path.getsize", return_value=100):
                             result = authenticate("credentials.json", "token.json")
 
         mock_flow.run_local_server.assert_called_once_with(
@@ -486,9 +486,9 @@ class TestAuthenticate:
         mock_build.assert_called_once_with("gmail", "v1", credentials=mock_creds)
         assert result is not None
 
-    @patch("organize_gmail.gmail.build")
-    @patch("organize_gmail.gmail.os.path.exists")
-    @patch("organize_gmail.gmail.Credentials.from_authorized_user_file")
+    @patch("mailgenie.gmail.build")
+    @patch("mailgenie.gmail.os.path.exists")
+    @patch("mailgenie.gmail.Credentials.from_authorized_user_file")
     def test_credentials_not_found_raises_error(
         self, mock_from_file, mock_exists, mock_build
     ):
@@ -501,9 +501,9 @@ class TestAuthenticate:
         assert "credentials.json" in str(exc_info.value)
         assert "README" in str(exc_info.value)
 
-    @patch("organize_gmail.gmail.build")
-    @patch("organize_gmail.gmail.os.path.exists")
-    @patch("organize_gmail.gmail.Credentials.from_authorized_user_file")
+    @patch("mailgenie.gmail.build")
+    @patch("mailgenie.gmail.os.path.exists")
+    @patch("mailgenie.gmail.Credentials.from_authorized_user_file")
     def test_malformed_token_falls_back_to_oauth(
         self, mock_from_file, mock_exists, mock_build
     ):
@@ -521,15 +521,15 @@ class TestAuthenticate:
         mock_flow.run_local_server.return_value = mock_creds
         mock_build.return_value = Mock()
 
-        with patch("organize_gmail.gmail.os.remove") as mock_remove:
+        with patch("mailgenie.gmail.os.remove") as mock_remove:
             with patch(
-                "organize_gmail.gmail.InstalledAppFlow.from_client_secrets_file",
+                "mailgenie.gmail.InstalledAppFlow.from_client_secrets_file",
                 return_value=mock_flow,
             ):
                 with patch("builtins.open", mock_open()):
-                    with patch("organize_gmail.gmail.os.chmod"):
-                        with patch("organize_gmail.gmail.os.replace"):
-                            with patch("organize_gmail.gmail.os.path.getsize", return_value=100):
+                    with patch("mailgenie.gmail.os.chmod"):
+                        with patch("mailgenie.gmail.os.replace"):
+                            with patch("mailgenie.gmail.os.path.getsize", return_value=100):
                                 result = authenticate("credentials.json", "token.json")
 
         mock_remove.assert_called_once_with("token.json")
@@ -539,9 +539,9 @@ class TestAuthenticate:
         mock_build.assert_called_once_with("gmail", "v1", credentials=mock_creds)
         assert result is not None
 
-    @patch("organize_gmail.gmail.build")
-    @patch("organize_gmail.gmail.os.path.exists")
-    @patch("organize_gmail.gmail.Credentials.from_authorized_user_file")
+    @patch("mailgenie.gmail.build")
+    @patch("mailgenie.gmail.os.path.exists")
+    @patch("mailgenie.gmail.Credentials.from_authorized_user_file")
     def test_expired_token_refreshes(
         self, mock_from_file, mock_exists, mock_build
     ):
@@ -560,19 +560,19 @@ class TestAuthenticate:
         mock_from_file.return_value = mock_creds
         mock_build.return_value = Mock()
 
-        with patch("organize_gmail.gmail.Request"):
+        with patch("mailgenie.gmail.Request"):
             with patch("builtins.open", mock_open()):
-                with patch("organize_gmail.gmail.os.chmod"):
-                    with patch("organize_gmail.gmail.os.replace"):
-                        with patch("organize_gmail.gmail.os.path.getsize", return_value=100):
+                with patch("mailgenie.gmail.os.chmod"):
+                    with patch("mailgenie.gmail.os.replace"):
+                        with patch("mailgenie.gmail.os.path.getsize", return_value=100):
                             result = authenticate("credentials.json", "token.json")
 
         mock_creds.refresh.assert_called_once()
         mock_build.assert_called_once_with("gmail", "v1", credentials=mock_creds)
 
-    @patch("organize_gmail.gmail.build")
-    @patch("organize_gmail.gmail.os.path.exists")
-    @patch("organize_gmail.gmail.Credentials.from_authorized_user_file")
+    @patch("mailgenie.gmail.build")
+    @patch("mailgenie.gmail.os.path.exists")
+    @patch("mailgenie.gmail.Credentials.from_authorized_user_file")
     def test_token_without_refresh_token_forces_reauth(
         self, mock_from_file, mock_exists, mock_build
     ):
@@ -589,15 +589,15 @@ class TestAuthenticate:
         mock_flow.run_local_server.return_value = mock_creds2
         mock_build.return_value = Mock()
 
-        with patch("organize_gmail.gmail.os.remove") as mock_remove:
+        with patch("mailgenie.gmail.os.remove") as mock_remove:
             with patch(
-                "organize_gmail.gmail.InstalledAppFlow.from_client_secrets_file",
+                "mailgenie.gmail.InstalledAppFlow.from_client_secrets_file",
                 return_value=mock_flow,
             ):
                 with patch("builtins.open", mock_open()):
-                    with patch("organize_gmail.gmail.os.chmod"):
-                        with patch("organize_gmail.gmail.os.replace"):
-                            with patch("organize_gmail.gmail.os.path.getsize", return_value=100):
+                    with patch("mailgenie.gmail.os.chmod"):
+                        with patch("mailgenie.gmail.os.replace"):
+                            with patch("mailgenie.gmail.os.path.getsize", return_value=100):
                                 result = authenticate("credentials.json", "token.json")
 
         mock_remove.assert_called_once_with("token.json")
@@ -897,7 +897,7 @@ class TestRunBulkCleanup:
         )
         state_path = str(tmp_path / "state.json")
 
-        with patch("organize_gmail.operations.time.sleep"):
+        with patch("mailgenie.operations.time.sleep"):
             count = run_bulk_cleanup(mock_service, RULES, state_path)
 
         assert count == 2
@@ -915,7 +915,7 @@ class TestRunBulkCleanup:
         )
         state_path = str(tmp_path / "state.json")
 
-        with patch("organize_gmail.operations.time.sleep"):
+        with patch("mailgenie.operations.time.sleep"):
             count = run_bulk_cleanup(mock_service, RULES, state_path, dry_run=True)
 
         assert count == 1
@@ -935,7 +935,7 @@ class TestRunBulkCleanup:
         with open(state_path, "w") as f:
             json.dump(["msg1"], f)
 
-        with patch("organize_gmail.operations.time.sleep"):
+        with patch("mailgenie.operations.time.sleep"):
             count = run_bulk_cleanup(mock_service, RULES, state_path)
 
         assert count == 1
@@ -949,7 +949,7 @@ class TestRunBulkCleanup:
         )
         state_path = str(tmp_path / "state.json")
 
-        with patch("organize_gmail.operations.time.sleep"):
+        with patch("mailgenie.operations.time.sleep"):
             run_bulk_cleanup(mock_service, RULES, state_path)
 
         with open(state_path, "r") as f:
@@ -1097,7 +1097,7 @@ class TestRunFilterSetup:
             },
         ]
 
-        with patch("organize_gmail.operations.time.sleep"):
+        with patch("mailgenie.operations.time.sleep"):
             run_filter_setup(mock_service, test_rules)
 
         assert mock_filters.create.call_count == 2
@@ -1106,17 +1106,17 @@ class TestRunFilterSetup:
 class TestMain:
     """Tests for CLI entry point."""
 
-    @patch("organize_gmail.cli.os.path.exists", return_value=False)
-    @patch("organize_gmail.cli.authenticate")
-    @patch("organize_gmail.cli.run_bulk_cleanup")
-    @patch("organize_gmail.cli.run_filter_setup")
+    @patch("mailgenie.cli.os.path.exists", return_value=False)
+    @patch("mailgenie.cli.authenticate")
+    @patch("mailgenie.cli.run_bulk_cleanup")
+    @patch("mailgenie.cli.run_filter_setup")
     def test_cleanup_flag_runs_bulk_cleanup(
         self, mock_filter_setup, mock_cleanup, mock_auth, mock_exists
     ):
         mock_service = Mock()
         mock_auth.return_value = mock_service
 
-        with patch("sys.argv", ["organize_gmail.py", "--cleanup"]):
+        with patch("sys.argv", ["mailgenie.py", "--cleanup"]):
             main()
 
         mock_auth.assert_called_once_with("credentials.json", "token.json")
@@ -1125,27 +1125,27 @@ class TestMain:
         )
         mock_filter_setup.assert_not_called()
 
-    @patch("organize_gmail.cli.os.path.exists", return_value=False)
-    @patch("organize_gmail.cli.authenticate")
-    @patch("organize_gmail.cli.run_bulk_cleanup")
-    @patch("organize_gmail.cli.run_filter_setup")
+    @patch("mailgenie.cli.os.path.exists", return_value=False)
+    @patch("mailgenie.cli.authenticate")
+    @patch("mailgenie.cli.run_bulk_cleanup")
+    @patch("mailgenie.cli.run_filter_setup")
     def test_setup_filters_flag_runs_filter_setup(
         self, mock_filter_setup, mock_cleanup, mock_auth, mock_exists
     ):
         mock_service = Mock()
         mock_auth.return_value = mock_service
 
-        with patch("sys.argv", ["organize_gmail.py", "--setup-filters"]):
+        with patch("sys.argv", ["mailgenie.py", "--setup-filters"]):
             main()
 
         mock_auth.assert_called_once()
         mock_cleanup.assert_not_called()
         mock_filter_setup.assert_called_once_with(mock_service, RULES)
 
-    @patch("organize_gmail.cli.os.path.exists", return_value=False)
-    @patch("organize_gmail.cli.authenticate")
-    @patch("organize_gmail.cli.run_bulk_cleanup")
-    @patch("organize_gmail.cli.run_filter_setup")
+    @patch("mailgenie.cli.os.path.exists", return_value=False)
+    @patch("mailgenie.cli.authenticate")
+    @patch("mailgenie.cli.run_bulk_cleanup")
+    @patch("mailgenie.cli.run_filter_setup")
     def test_both_flags_runs_both(
         self, mock_filter_setup, mock_cleanup, mock_auth, mock_exists
     ):
@@ -1154,23 +1154,23 @@ class TestMain:
 
         with patch(
             "sys.argv",
-            ["organize_gmail.py", "--cleanup", "--setup-filters"],
+            ["mailgenie.py", "--cleanup", "--setup-filters"],
         ):
             main()
 
         mock_cleanup.assert_called_once()
         mock_filter_setup.assert_called_once()
 
-    @patch("organize_gmail.cli.os.path.exists", return_value=False)
-    @patch("organize_gmail.cli.authenticate")
-    @patch("organize_gmail.cli.run_bulk_cleanup")
+    @patch("mailgenie.cli.os.path.exists", return_value=False)
+    @patch("mailgenie.cli.authenticate")
+    @patch("mailgenie.cli.run_bulk_cleanup")
     def test_dry_run_passed_to_cleanup(self, mock_cleanup, mock_auth, mock_exists):
         mock_service = Mock()
         mock_auth.return_value = mock_service
 
         with patch(
             "sys.argv",
-            ["organize_gmail.py", "--cleanup", "--dry-run"],
+            ["mailgenie.py", "--cleanup", "--dry-run"],
         ):
             main()
 
@@ -1178,18 +1178,18 @@ class TestMain:
             mock_service, RULES, "processed_state.json", dry_run=True, matcher=None
         )
 
-    @patch("organize_gmail.cli.authenticate")
+    @patch("mailgenie.cli.authenticate")
     def test_no_flags_prints_help(self, mock_auth):
-        with patch("sys.argv", ["organize_gmail.py"]):
+        with patch("sys.argv", ["mailgenie.py"]):
             with pytest.raises(SystemExit) as exc_info:
                 main()
 
         assert exc_info.value.code == 1
         mock_auth.assert_not_called()
 
-    @patch("organize_gmail.cli.os.path.exists", return_value=False)
-    @patch("organize_gmail.cli.authenticate")
-    @patch("organize_gmail.cli.run_bulk_cleanup")
+    @patch("mailgenie.cli.os.path.exists", return_value=False)
+    @patch("mailgenie.cli.authenticate")
+    @patch("mailgenie.cli.run_bulk_cleanup")
     def test_custom_paths(self, mock_cleanup, mock_auth, mock_exists):
         mock_service = Mock()
         mock_auth.return_value = mock_service
@@ -1197,7 +1197,7 @@ class TestMain:
         with patch(
             "sys.argv",
             [
-                "organize_gmail.py",
+                "mailgenie.py",
                 "--cleanup",
                 "--credentials",
                 "/path/creds.json",
@@ -1336,7 +1336,7 @@ class TestGetLLMClient:
 
     def test_raises_without_api_key(self):
         with patch.dict(os.environ, {}, clear=True):
-            with patch("organize_gmail.analysis._llm_client", None):
+            with patch("mailgenie.analysis._llm_client", None):
                 with pytest.raises(RuntimeError):
                     get_llm_client()
 
@@ -1346,8 +1346,8 @@ class TestGetLLMClient:
             {"OPENAI_API_KEY": "test-key", "OPENAI_BASE_URL": "https://custom.api/v1"},
             clear=True,
         ):
-            with patch("organize_gmail.analysis._llm_client", None):
-                with patch("organize_gmail.analysis.OpenAI") as mock_openai:
+            with patch("mailgenie.analysis._llm_client", None):
+                with patch("mailgenie.analysis.OpenAI") as mock_openai:
                     mock_client = Mock()
                     mock_openai.return_value = mock_client
                     client = get_llm_client()
@@ -1367,7 +1367,7 @@ class TestCallLLM:
         mock_client.chat.completions.create.return_value = mock_response
 
         with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}, clear=True):
-            with patch("organize_gmail.analysis._llm_client", mock_client):
+            with patch("mailgenie.analysis._llm_client", mock_client):
                 result = call_llm([{"role": "user", "content": "test"}])
 
         assert result == '{"categories": []}'
@@ -1384,7 +1384,7 @@ class TestCallLLM:
             {"OPENAI_API_KEY": "test-key", "OPENAI_MODEL": "gpt-4o-mini"},
             clear=True,
         ):
-            with patch("organize_gmail.analysis._llm_client", mock_client):
+            with patch("mailgenie.analysis._llm_client", mock_client):
                 call_llm([{"role": "user", "content": "test"}])
 
         call_kwargs = mock_client.chat.completions.create.call_args[1]
@@ -1394,8 +1394,8 @@ class TestCallLLM:
 class TestCategorizeDomains:
     """Tests for domain categorization orchestration."""
 
-    @patch("organize_gmail.analysis.call_llm")
-    @patch("organize_gmail.analysis.time.sleep")
+    @patch("mailgenie.analysis.call_llm")
+    @patch("mailgenie.analysis.time.sleep")
     def test_processes_all_chunks(self, mock_sleep, mock_call):
         mock_call.return_value = '{"categories": [{"name": "Shopping", "domains": ["amazon.com"], "keywords": ["order"]}]}'
 
@@ -1512,7 +1512,7 @@ class TestRunRelabel:
             {"label": "Security", "domains": ["bank.com"], "subject_keywords": [], "match_mode": "any"},
         ]
 
-        with patch("organize_gmail.operations.time.sleep"):
+        with patch("mailgenie.operations.time.sleep"):
             run_relabel(mock_service, rules)
 
         # Should remove Security label and add Jobs label
@@ -1559,7 +1559,7 @@ class TestRunRelabel:
             {"label": "Jobs", "domains": ["leetcode.com"], "subject_keywords": [], "match_mode": "any"},
         ]
 
-        with patch("organize_gmail.operations.time.sleep"):
+        with patch("mailgenie.operations.time.sleep"):
             run_relabel(mock_service, rules)
 
         mock_messages.modify.assert_not_called()
@@ -1605,7 +1605,7 @@ class TestRunRelabel:
             {"label": "Security", "domains": ["bank.com"], "subject_keywords": [], "match_mode": "any"},
         ]
 
-        with patch("organize_gmail.operations.time.sleep"):
+        with patch("mailgenie.operations.time.sleep"):
             run_relabel(mock_service, rules, dry_run=True)
 
         mock_messages.modify.assert_not_called()
@@ -1652,7 +1652,7 @@ class TestRunRelabel:
             {"label": "Security", "domains": ["bank.com"], "subject_keywords": ["login"], "match_mode": "any"},
         ]
 
-        with patch("organize_gmail.operations.time.sleep"):
+        with patch("mailgenie.operations.time.sleep"):
             run_relabel(mock_service, rules, label_filter="Security")
 
         # list() should have been called with q="label:Security"
@@ -1675,7 +1675,7 @@ class TestRunRelabel:
         mock_users.messages.return_value = mock_messages
         mock_service.users.return_value = mock_users
 
-        with patch("organize_gmail.operations.time.sleep"):
+        with patch("mailgenie.operations.time.sleep"):
             run_relabel(mock_service, [], label_filter="NoSuchLabel")
 
         # Should return early without calling messages().list()
@@ -1784,7 +1784,7 @@ class TestRunCountBySender:
         mock_users.messages.return_value = mock_messages
         mock_service.users.return_value = mock_users
 
-        with patch("organize_gmail.operations.time.sleep"):
+        with patch("mailgenie.operations.time.sleep"):
             counts = run_count_by_sender(mock_service, max_results=100)
 
         assert counts[0] == ("amazon.com", 2)
@@ -1809,7 +1809,7 @@ class TestRunCountBySender:
         mock_users.messages.return_value = mock_messages
         mock_service.users.return_value = mock_users
 
-        with patch("organize_gmail.operations.time.sleep"):
+        with patch("mailgenie.operations.time.sleep"):
             counts = run_count_by_sender(mock_service, max_results=2)
 
         assert len(counts) == 1
@@ -1853,7 +1853,7 @@ class TestRunCountBySender:
         mock_users.messages.return_value = mock_messages
         mock_service.users.return_value = mock_users
 
-        with patch("organize_gmail.operations.time.sleep"):
+        with patch("mailgenie.operations.time.sleep"):
             counts = run_count_by_sender(mock_service, max_results=100)
 
         assert counts == [("a.com", 1), ("b.com", 1)]
@@ -1871,7 +1871,7 @@ class TestRunCountBySender:
         mock_users.messages.return_value = mock_messages
         mock_service.users.return_value = mock_users
 
-        with patch("organize_gmail.operations.time.sleep"):
+        with patch("mailgenie.operations.time.sleep"):
             counts = run_count_by_sender(mock_service, max_results=100)
 
         assert counts == []
@@ -1893,7 +1893,7 @@ class TestRunDeleteBySender:
         mock_users.messages.return_value = mock_messages
         mock_service.users.return_value = mock_users
 
-        with patch("organize_gmail.operations.time.sleep"):
+        with patch("mailgenie.operations.time.sleep"):
             run_delete_by_sender(mock_service, "spam.com", dry_run=True, max_results=500)
 
         # batch never created in dry-run
@@ -1917,7 +1917,7 @@ class TestRunDeleteBySender:
         mock_service.users.return_value = mock_users
 
         monkeypatch.setattr("sys.stdin", io.StringIO("y\n"))
-        with patch("organize_gmail.operations.time.sleep"):
+        with patch("mailgenie.operations.time.sleep"):
             run_delete_by_sender(mock_service, "spam.com", dry_run=False, max_results=500)
 
         mock_messages.trash.assert_called_once_with(userId="me", id="msg1")
@@ -1937,7 +1937,7 @@ class TestRunDeleteBySender:
         mock_service.users.return_value = mock_users
 
         monkeypatch.setattr("sys.stdin", io.StringIO("n\n"))
-        with patch("organize_gmail.operations.time.sleep"):
+        with patch("mailgenie.operations.time.sleep"):
             run_delete_by_sender(mock_service, "spam.com", dry_run=False, max_results=500)
 
         mock_messages.trash.assert_not_called()
@@ -1955,7 +1955,7 @@ class TestRunDeleteBySender:
         mock_users.messages.return_value = mock_messages
         mock_service.users.return_value = mock_users
 
-        with patch("organize_gmail.operations.time.sleep"):
+        with patch("mailgenie.operations.time.sleep"):
             run_delete_by_sender(mock_service, "spam.com", dry_run=True, max_results=500)
 
         captured = capsys.readouterr()
@@ -1966,53 +1966,53 @@ class TestRunDeleteBySender:
 class TestCountAndDeleteCLI:
     """Tests for --count and --delete-sender CLI flags."""
 
-    @patch("organize_gmail.cli.os.path.exists", return_value=False)
-    @patch("organize_gmail.cli.authenticate")
-    @patch("organize_gmail.cli.run_count_by_sender")
+    @patch("mailgenie.cli.os.path.exists", return_value=False)
+    @patch("mailgenie.cli.authenticate")
+    @patch("mailgenie.cli.run_count_by_sender")
     def test_count_flag(self, mock_count, mock_auth, mock_exists):
         mock_service = Mock()
         mock_auth.return_value = mock_service
 
-        with patch("sys.argv", ["organize_gmail.py", "--count"]):
+        with patch("sys.argv", ["mailgenie.py", "--count"]):
             main()
 
         mock_count.assert_called_once_with(mock_service, max_results=0, top_n=None)
 
-    @patch("organize_gmail.cli.os.path.exists", return_value=False)
-    @patch("organize_gmail.cli.authenticate")
-    @patch("organize_gmail.cli.run_count_by_sender")
+    @patch("mailgenie.cli.os.path.exists", return_value=False)
+    @patch("mailgenie.cli.authenticate")
+    @patch("mailgenie.cli.run_count_by_sender")
     def test_count_with_sample(self, mock_count, mock_auth, mock_exists):
         mock_service = Mock()
         mock_auth.return_value = mock_service
 
-        with patch("sys.argv", ["organize_gmail.py", "--count", "--sample", "200"]):
+        with patch("sys.argv", ["mailgenie.py", "--count", "--sample", "200"]):
             main()
 
         mock_count.assert_called_once_with(mock_service, max_results=200, top_n=None)
 
-    @patch("organize_gmail.cli.os.path.exists", return_value=False)
-    @patch("organize_gmail.cli.authenticate")
-    @patch("organize_gmail.cli.run_delete_by_sender")
+    @patch("mailgenie.cli.os.path.exists", return_value=False)
+    @patch("mailgenie.cli.authenticate")
+    @patch("mailgenie.cli.run_delete_by_sender")
     def test_delete_sender_flag(self, mock_delete, mock_auth, mock_exists):
         mock_service = Mock()
         mock_auth.return_value = mock_service
 
-        with patch("sys.argv", ["organize_gmail.py", "--delete-sender", "spam.com"]):
+        with patch("sys.argv", ["mailgenie.py", "--delete-sender", "spam.com"]):
             main()
 
         mock_delete.assert_called_once_with(
             mock_service, "spam.com", dry_run=False, max_results=0
         )
 
-    @patch("organize_gmail.cli.os.path.exists", return_value=False)
-    @patch("organize_gmail.cli.authenticate")
-    @patch("organize_gmail.cli.run_delete_by_sender")
+    @patch("mailgenie.cli.os.path.exists", return_value=False)
+    @patch("mailgenie.cli.authenticate")
+    @patch("mailgenie.cli.run_delete_by_sender")
     def test_delete_sender_with_dry_run(self, mock_delete, mock_auth, mock_exists):
         mock_service = Mock()
         mock_auth.return_value = mock_service
 
         with patch("sys.argv", [
-            "organize_gmail.py", "--delete-sender", "spam.com", "--dry-run"
+            "mailgenie.py", "--delete-sender", "spam.com", "--dry-run"
         ]):
             main()
 
@@ -2020,15 +2020,15 @@ class TestCountAndDeleteCLI:
             mock_service, "spam.com", dry_run=True, max_results=0
         )
 
-    @patch("organize_gmail.cli.os.path.exists", return_value=False)
-    @patch("organize_gmail.cli.authenticate")
-    @patch("organize_gmail.cli.run_delete_by_sender")
+    @patch("mailgenie.cli.os.path.exists", return_value=False)
+    @patch("mailgenie.cli.authenticate")
+    @patch("mailgenie.cli.run_delete_by_sender")
     def test_delete_sender_with_sample(self, mock_delete, mock_auth, mock_exists):
         mock_service = Mock()
         mock_auth.return_value = mock_service
 
         with patch("sys.argv", [
-            "organize_gmail.py", "--delete-sender", "spam.com", "--sample", "100"
+            "mailgenie.py", "--delete-sender", "spam.com", "--sample", "100"
         ]):
             main()
 

@@ -2,7 +2,7 @@
 
 import re
 
-from organize_gmail.config import RULES
+from mailgenie.config import RULES
 
 
 # ============ RULE MATCHING ============

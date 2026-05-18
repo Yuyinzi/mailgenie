@@ -1,6 +1,6 @@
-# Gmail Organizer
+# MailGenie
 
-A CLI tool that organizes your Gmail inbox — label emails, create filters, count senders, and delete unwanted mail.
+Your wish is my command — organize Gmail with smart categorization.
 
 ## Features
 
@@ -19,20 +19,20 @@ A CLI tool that organizes your Gmail inbox — label emails, create filters, cou
 
 ```bash
 # Install pipx once: brew install pipx && pipx ensurepath
-cd /path/to/gmail-organizer
+cd /path/to/mailgenie
 pipx install -e .
 ```
 
-After that, `gmail-organizer` is available from any directory.
+After that, `mailgenie` is available from any directory.
 
 ### Venv install
 
 ```bash
-cd /path/to/gmail-organizer
+cd /path/to/mailgenie
 python3 -m venv venv
 source venv/bin/activate
 pip install -e .
-gmail-organizer --help
+mailgenie --help
 ```
 
 Command only works while the venv is activated.
@@ -88,7 +88,7 @@ OPENAI_API_KEY=your-key-here
 source venv/bin/activate
 
 # Analyze up to 1000 emails and let the LLM suggest categories
-gmail-organizer --analyze --sample 1000
+mailgenie --analyze --sample 1000
 ```
 
 This will:
@@ -104,7 +104,7 @@ If you approve, it labels existing emails and creates Gmail filters automaticall
 ### Run bulk cleanup with built-in rules
 
 ```bash
-gmail-organizer --cleanup
+mailgenie --cleanup
 ```
 
 Labels all unlabeled inbox emails using the hardcoded rules (Receipts, Newsletters, Social, Promotions). Unmatched emails get a "General" label.
@@ -118,16 +118,16 @@ By default, the script uses regex keyword matching. For better accuracy with sem
 pip install sentence-transformers
 
 # Use embedding matching with default model (all-MiniLM-L6-v2, ~80MB)
-gmail-organizer --cleanup --method embedding
+mailgenie --cleanup --method embedding
 
 # Use a multilingual model for Chinese/mixed-language email
-gmail-organizer --cleanup --method embedding --embedding-model paraphrase-multilingual-MiniLM-L12-v2
+mailgenie --cleanup --method embedding --embedding-model paraphrase-multilingual-MiniLM-L12-v2
 
 # Use a better English model
-gmail-organizer --cleanup --method embedding --embedding-model BAAI/bge-small-en
+mailgenie --cleanup --method embedding --embedding-model BAAI/bge-small-en
 
 # Adjust similarity threshold (default 0.4). Lower = more lenient, higher = stricter.
-gmail-organizer --cleanup --method embedding --embedding-threshold 0.5
+mailgenie --cleanup --method embedding --embedding-threshold 0.5
 ```
 
 **How it works:** The script embeds each email's `sender_domain + subject` and compares it to pre-computed embeddings for each category. The email is assigned to the closest category if the similarity exceeds the threshold. Otherwise it gets the "General" label.
@@ -144,7 +144,7 @@ Models are downloaded automatically on first use and cached locally.
 ### Create Gmail filters for future emails
 
 ```bash
-gmail-organizer --setup-filters
+mailgenie --setup-filters
 ```
 
 Creates native Gmail filters so incoming emails matching your rules are auto-labeled by Gmail's servers.
@@ -153,13 +153,13 @@ Creates native Gmail filters so incoming emails matching your rules are auto-lab
 
 ```bash
 # Re-evaluate ALL labeled emails against current rules
-gmail-organizer --relabel
+mailgenie --relabel
 
 # Only re-evaluate emails with a specific label
-gmail-organizer --relabel --relabel-label Security
+mailgenie --relabel --relabel-label Security
 
 # Preview without making changes
-gmail-organizer --relabel --relabel-label Security --dry-run
+mailgenie --relabel --relabel-label Security --dry-run
 ```
 
 Use this after editing your rules or `generated_rules.json` to fix emails that were labeled under old rules.
@@ -168,27 +168,27 @@ Use this after editing your rules or `generated_rules.json` to fix emails that w
 
 ```bash
 # Full setup: cleanup + create filters
-gmail-organizer --cleanup --setup-filters
+mailgenie --cleanup --setup-filters
 
 # Preview without making changes
-gmail-organizer --cleanup --dry-run
+mailgenie --cleanup --dry-run
 
 # Re-run cleanup to catch new emails (only processes unlabeled ones)
-gmail-organizer --cleanup
+mailgenie --cleanup
 
 # Apply previously-generated rules (e.g., after re-authenticating)
-gmail-organizer --setup-filters --rules-file generated_rules.json
-gmail-organizer --cleanup --rules-file generated_rules.json
+mailgenie --setup-filters --rules-file generated_rules.json
+mailgenie --cleanup --rules-file generated_rules.json
 ```
 
 ### Count emails by sender
 
 ```bash
 # See who sends you the most email
-gmail-organizer --count
+mailgenie --count
 
 # Analyze more emails (default: 1000)
-gmail-organizer --count --sample 5000
+mailgenie --count --sample 5000
 ```
 
 This fetches your most recent emails and prints a sorted table showing the sender domain and count.
@@ -197,13 +197,13 @@ This fetches your most recent emails and prints a sorted table showing the sende
 
 ```bash
 # Preview first (always recommended)
-gmail-organizer --delete-sender spammer.com --dry-run
+mailgenie --delete-sender spammer.com --dry-run
 
 # Trash all emails from a sender (interactive confirmation required)
-gmail-organizer --delete-sender spammer.com
+mailgenie --delete-sender spammer.com
 
 # Limit how many to delete
-gmail-organizer --delete-sender spammer.com --sample 100
+mailgenie --delete-sender spammer.com --sample 100
 ```
 
 Emails are moved to Trash (recoverable for 30 days), not permanently deleted.
@@ -304,7 +304,7 @@ This is much more accurate than hardcoded rules because it discovers categories 
 - Fix: delete `token.json` and re-authenticate:
   ```bash
   rm token.json
-  gmail-organizer --setup-filters --rules-file generated_rules.json
+  mailgenie --setup-filters --rules-file generated_rules.json
   ```
 - The OAuth consent screen will show the new scope; approve it
 

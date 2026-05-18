@@ -5,11 +5,11 @@ import json
 import os
 import sys
 
-from organize_gmail.config import RULES
-from organize_gmail.matching import EmbeddingMatcher
-from organize_gmail.gmail import authenticate
-from organize_gmail.analysis import analyze_emails
-from organize_gmail.operations import run_bulk_cleanup, run_relabel, run_filter_setup, run_count_by_sender, run_delete_by_sender
+from mailgenie.config import RULES
+from mailgenie.matching import EmbeddingMatcher
+from mailgenie.gmail import authenticate
+from mailgenie.analysis import analyze_emails
+from mailgenie.operations import run_bulk_cleanup, run_relabel, run_filter_setup, run_count_by_sender, run_delete_by_sender
 
 
 def main():
