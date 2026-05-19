@@ -6,7 +6,7 @@ import os
 import sys
 
 from mailgenie.config import RULES
-from mailgenie.matching import EmbeddingMatcher
+from mailgenie.matching import EmbeddingMatcher, LLMMatcher
 from mailgenie.gmail import authenticate
 from mailgenie.analysis import analyze_emails
 from mailgenie.operations import run_bulk_cleanup, run_relabel, run_filter_setup, run_count_by_sender, run_delete_by_sender
@@ -70,9 +70,9 @@ def main():
     )
     parser.add_argument(
         "--method",
-        choices=["regex", "embedding"],
+        choices=["regex", "embedding", "llm"],
         default="regex",
-        help="Matching method: regex (default, fast, keyword-based) or embedding (semantic similarity using local models)",
+        help="Matching method: regex (default, fast, keyword-based), embedding (semantic similarity using local models), or llm (OpenAI API classification)",
     )
     parser.add_argument(
         "--embedding-model",
@@ -85,6 +85,11 @@ def main():
         type=float,
         default=0.4,
         help="Minimum cosine similarity for embedding matching (default: 0.4). Lower = more lenient, higher = stricter.",
+    )
+    parser.add_argument(
+        "--llm-model",
+        default=None,
+        help="Model for --method llm (default: OPENAI_MODEL env or gpt-4o). Examples: gpt-4o, gpt-4o-mini",
     )
     parser.add_argument(
         "--count",
@@ -125,6 +130,17 @@ def main():
     if args.method == "embedding":
         matcher = EmbeddingMatcher(rules, model_name=args.embedding_model, threshold=args.embedding_threshold)
         print(f"🧠 Using embedding matcher (model={args.embedding_model}, threshold={args.embedding_threshold})")
+    elif args.method == "llm":
+        try:
+            from mailgenie.analysis import get_llm_client
+            get_llm_client()
+        except RuntimeError as e:
+            print(f"❌ {e}")
+            print("💡 Create a .env file with OPENAI_API_KEY and optionally OPENAI_BASE_URL")
+            sys.exit(1)
+        matcher = LLMMatcher(rules, model=args.llm_model)
+        model_display = args.llm_model or os.environ.get("OPENAI_MODEL", "gpt-4o")
+        print(f"🤖 Using LLM matcher (model={model_display})")
 
     if args.analyze:
         rules = analyze_emails(service, args.sample or 1000)

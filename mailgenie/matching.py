@@ -1,6 +1,9 @@
-"""Rule matching engine -- keyword, regex, and embedding-based matching."""
+"""Rule matching engine -- keyword, regex, embedding, and LLM-based matching."""
 
+import json
+import os
 import re
+import time
 
 from mailgenie.config import RULES
 
@@ -116,3 +119,91 @@ class EmbeddingMatcher:
             return None
 
         return self.labels[best_idx]
+
+
+class LLMMatcher:
+    """Matcher using OpenAI-compatible LLM API for classification.
+
+    Slower than regex/embedding but handles nuanced content better.
+    Uses the same OPENAI_API_KEY/OPENAI_BASE_URL from .env as --analyze.
+    """
+
+    def __init__(self, rules, model=None):
+        self.rules = rules
+        self.model = model
+        self.labels = [r["label"] for r in rules]
+
+    def _build_categories_text(self):
+        lines = []
+        for rule in self.rules:
+            parts = [f"- {rule['label']}:"]
+            if rule.get("domains"):
+                parts.append(f"  Sender domains: {', '.join(rule['domains'])}")
+            if rule.get("subject_keywords"):
+                parts.append(f"  Subject keywords: {', '.join(rule['subject_keywords'])}")
+            parts.append(f"  Match mode: {rule.get('match_mode', 'any')}")
+            lines.append("\n".join(parts))
+        return "\n".join(lines)
+
+    def match(self, sender_domain, subject):
+        """Classify a single email via LLM."""
+        result = self.batch_match([(sender_domain, subject)])
+        return result[0] if result else None
+
+    def batch_match(self, emails, batch_size=50):
+        """Classify multiple emails in batched LLM calls.
+
+        emails: list of (sender_domain, subject) tuples
+        Returns: list of label strings (same order), None for unmatched
+        """
+        from mailgenie.analysis import get_llm_client
+
+        client = get_llm_client()
+        all_results = []
+        for i in range(0, len(emails), batch_size):
+            chunk = emails[i:i + batch_size]
+            results = self._classify_chunk(chunk, client)
+            all_results.extend(results)
+            if i + batch_size < len(emails):
+                time.sleep(0.5)
+        return all_results
+
+    def _classify_chunk(self, emails, client):
+        email_list = "\n".join(
+            f"{j+1}. From: {sender or '(unknown)'}, Subject: {subject or '(no subject)'}"
+            for j, (sender, subject) in enumerate(emails)
+        )
+
+        prompt = f"""You are an email classifier. Classify each email into exactly one category. If an email doesn't clearly match any category, use "General".
+
+Available categories:
+{self._build_categories_text()}
+
+Emails to classify:
+{email_list}
+
+Respond with a JSON object: {{"results": ["Category1", "Category2", ...]}} — one label per email, in the same order."""
+
+        model = self.model or os.environ.get("OPENAI_MODEL", "gpt-4o")
+
+        response = client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            response_format={"type": "json_object"},
+            temperature=0.1,
+        )
+
+        try:
+            data = json.loads(response.choices[0].message.content)
+            raw = data.get("results", [])
+        except (json.JSONDecodeError, KeyError, AttributeError):
+            return [None] * len(emails)
+
+        valid = set(self.labels) | {"General"}
+        results = []
+        for r in raw:
+            r = str(r).strip() if r else "General"
+            results.append(r if r in valid else None)
+        while len(results) < len(emails):
+            results.append(None)
+        return results[:len(emails)]

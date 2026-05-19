@@ -70,6 +70,8 @@ def run_relabel(service, rules, dry_run=False, matcher=None, label_filter=None):
         if not messages:
             break
 
+        # Phase 1: fetch headers and filter to managed-label emails
+        page_emails = []
         for msg_ref in messages:
             msg_id = msg_ref["id"]
             msg = (
@@ -90,12 +92,26 @@ def run_relabel(service, rules, dry_run=False, matcher=None, label_filter=None):
             if not current_managed:
                 continue
 
-            checked += 1
             headers = msg.get("payload", {}).get("headers", [])
             sender_domain = extract_sender_domain(headers)
             subject = extract_subject(headers)
+            page_emails.append((msg_id, sender_domain, subject, current_managed))
 
-            new_label = matcher.match(sender_domain, subject)
+        if not page_emails:
+            if not page_token:
+                break
+            continue
+
+        # Phase 2: classify all emails (batch if supported)
+        if hasattr(matcher, 'batch_match'):
+            pairs = [(s, sub) for _, s, sub, _ in page_emails]
+            labels = matcher.batch_match(pairs)
+        else:
+            labels = [matcher.match(s, sub) for _, s, sub, _ in page_emails]
+
+        # Phase 3: fix mismatches
+        for (msg_id, sender_domain, subject, current_managed), new_label in zip(page_emails, labels):
+            checked += 1
             if new_label is None:
                 new_label = DEFAULT_LABEL
 
@@ -161,10 +177,10 @@ def run_bulk_cleanup(service, rules, state_path, dry_run=False, matcher=None):
                 break
             continue
 
+        # Phase 1: fetch headers for all messages in this page
+        page_emails = []
         for msg_ref in messages:
             msg_id = msg_ref["id"]
-
-            # Fetch full message metadata for headers
             msg = (
                 service.users()
                 .messages()
@@ -176,12 +192,20 @@ def run_bulk_cleanup(service, rules, state_path, dry_run=False, matcher=None):
                 )
                 .execute()
             )
-
             headers = msg.get("payload", {}).get("headers", [])
             sender_domain = extract_sender_domain(headers)
             subject = extract_subject(headers)
+            page_emails.append((msg_id, sender_domain, subject))
 
-            label_name = matcher.match(sender_domain, subject)
+        # Phase 2: classify all emails (batch if supported)
+        if hasattr(matcher, 'batch_match'):
+            pairs = [(s, sub) for _, s, sub in page_emails]
+            labels = matcher.batch_match(pairs)
+        else:
+            labels = [matcher.match(s, sub) for _, s, sub in page_emails]
+
+        # Phase 3: apply labels
+        for (msg_id, sender_domain, subject), label_name in zip(page_emails, labels):
             if label_name is None:
                 label_name = DEFAULT_LABEL
 

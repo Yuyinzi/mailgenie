@@ -8,6 +8,7 @@ Your wish is my command — organize Gmail with smart categorization.
 - **LLM-powered analysis** (`--analyze`) — Automatically discovers categories by analyzing your email history
 - **Native Gmail filters** — Creates filters so future emails are auto-organized
 - **Embedding-based matching** (`--method embedding`) — Uses local sentence-transformer models for semantic similarity instead of regex
+- **LLM-based matching** (`--method llm`) — Uses OpenAI API for accurate classification, handles nuanced content
 - **Sender counting** (`--count`) — Shows who sends you the most email, grouped by domain
 - **Sender deletion** (`--delete-sender`) — Trashes all emails from a given sender (with confirmation)
 - **Re-runnable** — Tracks processed emails so re-runs only handle new messages
@@ -141,6 +142,23 @@ If your email contains non-English content (Chinese, Japanese, etc.), you **must
 
 Models are downloaded automatically on first use and cached locally.
 
+### Use LLM classification for best accuracy
+
+```bash
+# Use OpenAI API to classify emails (requires OPENAI_API_KEY in .env)
+mailgenie --cleanup --method llm
+
+# Use a cheaper/faster model
+mailgenie --cleanup --method llm --llm-model gpt-4o-mini
+
+# Combine with other operations
+mailgenie --relabel --method llm
+```
+
+**How it works:** Emails are batched (50 per API call) and sent to the LLM with category descriptions. The LLM classifies each email and returns labels in JSON format. Uses the same `.env` configuration as `--analyze`.
+
+**Cost note:** Each API call costs tokens based on the model used. `gpt-4o-mini` is much cheaper than `gpt-4o` and works well for classification. For large inboxes, consider using `--sample` to limit the number of emails processed.
+
 ### Create Gmail filters for future emails
 
 ```bash
@@ -220,8 +238,10 @@ Emails are moved to Trash (recoverable for 30 days), not permanently deleted.
                        --analyze uses 1000 if --sample is not set.
 --rules-file PATH      Load rules from JSON file instead of hardcoded RULES
                        (e.g., generated_rules.json from a previous --analyze run)
---method METHOD        Matching method: regex (default) or embedding
+--method METHOD        Matching method: regex (default), embedding, or llm
 --embedding-model      Sentence-transformers model for embedding method
+--embedding-threshold  Minimum cosine similarity for embedding (default: 0.4)
+--llm-model MODEL      Model for --method llm (default: OPENAI_MODEL env or gpt-4o)
                        (default: all-MiniLM-L6-v2)
 --embedding-threshold  Minimum cosine similarity for embedding (default: 0.4)
 --count                Count emails grouped by sender domain

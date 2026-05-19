@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch, mock_open
 import pytest
 
 from mailgenie.config import SCOPES, RULES, DEFAULT_LABEL
-from mailgenie.matching import match_message, RegexMatcher, EmbeddingMatcher
+from mailgenie.matching import match_message, RegexMatcher, EmbeddingMatcher, LLMMatcher
 from mailgenie.gmail import (
     extract_sender_domain, extract_subject, authenticate,
     get_or_create_label, fetch_unlabeled_messages, apply_label,
@@ -2057,3 +2057,108 @@ class TestRollupDomain:
 
     def test_single_part_passthrough(self):
         assert _rollup_domain("localhost") == "localhost"
+
+
+class TestLLMMatcher:
+    """Tests for LLM-based email classification."""
+
+    def test_build_categories_text(self):
+        rules = [
+            {"label": "Receipts", "domains": ["amazon.com"], "subject_keywords": ["invoice"], "match_mode": "any"},
+        ]
+        matcher = LLMMatcher(rules)
+        text = matcher._build_categories_text()
+        assert "Receipts" in text
+        assert "amazon.com" in text
+        assert "invoice" in text
+
+    def test_build_categories_text_includes_all_rules(self):
+        rules = [
+            {"label": "Receipts", "domains": ["amazon.com"], "subject_keywords": ["invoice"], "match_mode": "any"},
+            {"label": "Social", "domains": ["twitter.com"], "subject_keywords": ["notification"], "match_mode": "any"},
+        ]
+        matcher = LLMMatcher(rules)
+        text = matcher._build_categories_text()
+        assert "Receipts" in text
+        assert "Social" in text
+        assert "twitter.com" in text
+
+    @patch("mailgenie.analysis.get_llm_client")
+    def test_batch_match_returns_labels(self, mock_get_client):
+        mock_client = Mock()
+        mock_response = Mock()
+        mock_response.choices = [Mock()]
+        mock_response.choices[0].message.content = '{"results": ["Receipts"]}'
+        mock_client.chat.completions.create.return_value = mock_response
+        mock_get_client.return_value = mock_client
+
+        rules = [
+            {"label": "Receipts", "domains": ["amazon.com"], "subject_keywords": ["invoice"], "match_mode": "any"},
+        ]
+        matcher = LLMMatcher(rules)
+        results = matcher.batch_match([("amazon.com", "Your invoice")])
+        assert results == ["Receipts"]
+
+    @patch("mailgenie.analysis.get_llm_client")
+    def test_batch_match_rejects_invalid_label(self, mock_get_client):
+        mock_client = Mock()
+        mock_response = Mock()
+        mock_response.choices = [Mock()]
+        mock_response.choices[0].message.content = '{"results": ["FakeLabel"]}'
+        mock_client.chat.completions.create.return_value = mock_response
+        mock_get_client.return_value = mock_client
+
+        rules = [
+            {"label": "Receipts", "domains": ["amazon.com"], "subject_keywords": ["invoice"], "match_mode": "any"},
+        ]
+        matcher = LLMMatcher(rules)
+        results = matcher.batch_match([("amazon.com", "Test")])
+        assert results == [None]
+
+    @patch("mailgenie.analysis.get_llm_client")
+    def test_match_delegates_to_batch_match(self, mock_get_client):
+        mock_client = Mock()
+        mock_response = Mock()
+        mock_response.choices = [Mock()]
+        mock_response.choices[0].message.content = '{"results": ["Receipts"]}'
+        mock_client.chat.completions.create.return_value = mock_response
+        mock_get_client.return_value = mock_client
+
+        rules = [
+            {"label": "Receipts", "domains": ["amazon.com"], "subject_keywords": ["invoice"], "match_mode": "any"},
+        ]
+        matcher = LLMMatcher(rules)
+        result = matcher.match("amazon.com", "Your invoice")
+        assert result == "Receipts"
+
+    @patch("mailgenie.analysis.get_llm_client")
+    def test_batch_match_general_for_unmatched(self, mock_get_client):
+        mock_client = Mock()
+        mock_response = Mock()
+        mock_response.choices = [Mock()]
+        mock_response.choices[0].message.content = '{"results": ["General"]}'
+        mock_client.chat.completions.create.return_value = mock_response
+        mock_get_client.return_value = mock_client
+
+        rules = [
+            {"label": "Receipts", "domains": ["amazon.com"], "subject_keywords": ["invoice"], "match_mode": "any"},
+        ]
+        matcher = LLMMatcher(rules)
+        results = matcher.batch_match([("random.com", "Hello")])
+        assert results == ["General"]
+
+    @patch("mailgenie.analysis.get_llm_client")
+    def test_batch_match_handles_malformed_json(self, mock_get_client):
+        mock_client = Mock()
+        mock_response = Mock()
+        mock_response.choices = [Mock()]
+        mock_response.choices[0].message.content = 'not json at all'
+        mock_client.chat.completions.create.return_value = mock_response
+        mock_get_client.return_value = mock_client
+
+        rules = [
+            {"label": "Receipts", "domains": ["amazon.com"], "subject_keywords": ["invoice"], "match_mode": "any"},
+        ]
+        matcher = LLMMatcher(rules)
+        results = matcher.batch_match([("amazon.com", "Test")])
+        assert results == [None]
